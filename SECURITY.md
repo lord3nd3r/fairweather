@@ -84,10 +84,49 @@ Regression tests covering coordinate validation, radar station sanitization, Rai
 
 ---
 
+## Release Signing & Verification
+
+Fairweather uses keyless, Sigstore-backed cryptographic signing via GitHub OIDC (no long-lived private keys):
+
+- **GitHub Release assets (`.deb`, `.rpm`, `.AppImage`, source `.tar.gz`, Windows `.zip`/`.exe`, macOS `.dmg`, Docker `.tar.gz`, and `SHA256SUMS.txt`):** Signed with [GitHub Artifact Attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations) (`actions/attest-build-provenance@v4.2.2`).
+- **GHCR Docker image (`ghcr.io/lord3nd3r/fairweather`):** Signed with keyless [Sigstore Cosign](https://docs.sigstore.dev/cosign/overview/) and attested with GitHub OCI build provenance (`push-to-registry: true`).
+
+For `v0.2.2`, attestations for all 9 release assets and the Cosign + OCI provenance signature for `ghcr.io/lord3nd3r/fairweather:0.2.2` (`sha256:1ab21767f736477f57a0b51034516c9a923fe843cf7c023f2775372809e2371c`) were generated and cryptographically verified in [Run #50667030417](https://github.com/lord3nd3r/fairweather/actions/runs/50667030417) (post-publish after verifying `SHA256SUMS.txt`, without moving the `v0.2.2` tag). Future tagged releases are attested and signed inline during `.github/workflows/release.yml`.
+
+### How to Verify
+
+**Release files** (requires GitHub CLI `gh` v2.49+):
+
+```bash
+gh attestation verify <downloaded-file> --repo lord3nd3r/fairweather
+```
+
+You can also check file checksums against `SHA256SUMS.txt` (which is itself attested):
+
+```bash
+sha256sum -c SHA256SUMS.txt --ignore-missing
+```
+
+**GHCR Docker image:**
+
+```bash
+cosign verify ghcr.io/lord3nd3r/fairweather:0.2.2 \
+  --certificate-identity-regexp "^https://github.com/lord3nd3r/fairweather/" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+
+gh attestation verify oci://ghcr.io/lord3nd3r/fairweather:0.2.2 --repo lord3nd3r/fairweather
+```
+
+### Signing Limitations
+
+GitHub Artifact Attestations and keyless Cosign signatures prove that an artifact or container image came from this GitHub repository and workflow via Sigstore, but they are **not** Windows Authenticode signatures or Apple Developer ID signatures/notarization. Windows SmartScreen and macOS Gatekeeper may still warn until paid platform certificates are obtained.
+
+---
+
 ## Remaining Limitations
 
 - **Upstream Ubuntu 24.04 container advisories (181 open alerts):** GitHub Code Scanning currently has **181 open Trivy alerts (175 medium, 6 low)** across 62 unique CVEs in Ubuntu 24.04 / Qt 6 base packages (such as XML/network/Perl packages shipped by Ubuntu). All 181 remain unresolved because no Ubuntu 24.04 fix is currently published; none are `CRITICAL` or `HIGH`, and the scheduled weekly Trivy scan tracks updates as Ubuntu publishes fixes or when upgrading the base image.
-- **Unsigned release artifacts:** GitHub Release binaries (`.deb`, `.rpm`, AppImage, Windows `.exe`/`.zip`, macOS `.dmg`) are accompanied by `SHA256SUMS.txt` but are not currently cryptographically code-signed or notarized.
+- **Platform-native code signing (Windows Authenticode / Apple Developer ID):** Release assets and the GHCR Docker image are signed with Sigstore-backed GitHub Artifact Attestations and keyless Cosign (see below), which prove repository and workflow provenance. However, Windows installers/binaries are **not** Authenticode-signed and macOS `.app`/`.dmg` bundles are **not** signed or notarized with an Apple Developer ID (those require a paid code-signing certificate and an Apple Developer Program account). No GPG signing key is configured.
 - **Build-time third-party tooling:** Release workflows download `linuxdeploy` (`continuous` tag), Homebrew Qt on macOS, and Chocolatey NSIS on Windows without SHA-256 digest pinning.
 - **X11 container isolation:** Running the Docker image on X11 requires mounting the host X11 socket (and optionally `.Xauthority`), which inherits standard X11 client trust boundaries. See [docs/DOCKER.md](docs/DOCKER.md).
 
