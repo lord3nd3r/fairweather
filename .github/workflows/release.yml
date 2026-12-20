@@ -108,6 +108,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     outputs:
       version: ${{ steps.meta.outputs.version }}
     steps:
@@ -136,6 +138,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push image to GHCR
+        id: push
         if: startsWith(github.ref, 'refs/tags/v')
         uses: docker/build-push-action@v6
         with:
@@ -149,6 +152,24 @@ jobs:
             org.opencontainers.image.version=${{ steps.meta.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Install Cosign
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Sign GHCR image with keyless Sigstore/Cosign
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/lord3nd3r/fairweather@${IMAGE_DIGEST}"
+
+      - name: Attest GHCR image provenance
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-name: ghcr.io/lord3nd3r/fairweather
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
 
       - name: Build image (no publish)
         if: "!startsWith(github.ref, 'refs/tags/v')"
@@ -179,6 +200,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -189,6 +212,11 @@ jobs:
       - name: Generate SHA256SUMS
         working-directory: release-files
         run: sha256sum * > SHA256SUMS.txt
+
+      - name: Generate build provenance attestations for release assets
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-path: 'release-files/*'
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

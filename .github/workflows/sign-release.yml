@@ -1,0 +1,90 @@
+name: Sign Existing Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to attest and sign (e.g. v0.2.2)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  attest-and-sign:
+    name: Attest Release Assets & Sign GHCR Image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p release-files
+          gh release download "$RELEASE_TAG" --repo "${{ github.repository }}" --dir release-files
+          ls -lh release-files
+
+      - name: Verify SHA256SUMS before attesting
+        working-directory: release-files
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Generate GitHub artifact attestations for release assets
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-path: 'release-files/*'
+
+      - name: Verify GitHub artifact attestations
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for f in release-files/*; do
+            echo "=== Verifying $f ==="
+            gh attestation verify "$f" --repo "${{ github.repository }}"
+          done
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve GHCR image digest
+        id: img
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          DIGEST="$(docker buildx imagetools inspect "ghcr.io/lord3nd3r/fairweather:${VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+          echo "Resolved ghcr.io/lord3nd3r/fairweather:${VERSION} -> $DIGEST"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v4.1.4
+
+      - name: Sign GHCR image with keyless Sigstore/Cosign
+        env:
+          IMAGE_DIGEST: ${{ steps.img.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/lord3nd3r/fairweather@${IMAGE_DIGEST}"
+
+      - name: Attest GHCR image provenance
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-name: ghcr.io/lord3nd3r/fairweather
+          subject-digest: ${{ steps.img.outputs.digest }}
+          push-to-registry: true
+
+      - name: Verify GHCR Cosign signature and GitHub attestation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_DIGEST: ${{ steps.img.outputs.digest }}
+        run: |
+          cosign verify "ghcr.io/lord3nd3r/fairweather@${IMAGE_DIGEST}"             --certificate-identity-regexp "^https://github.com/lord3nd3r/fairweather/"             --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+          gh attestation verify "oci://ghcr.io/lord3nd3r/fairweather@${IMAGE_DIGEST}"             --repo "${{ github.repository }}"
