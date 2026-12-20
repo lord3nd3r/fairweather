@@ -12,6 +12,7 @@
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -590,7 +591,7 @@ void MainWindow::setupLogTab() {
 
     m_logViewer = new QPlainTextEdit();
     m_logViewer->setReadOnly(true);
-    m_logViewer->setFont(QFont("Monospace", 9));
+    m_logViewer->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     layout->addWidget(m_logViewer, 1);
 
     m_tabs->addTab(page, "Daily Log");
@@ -1325,9 +1326,12 @@ void MainWindow::updateTrayForActive() {
 void MainWindow::sendDesktopNotification(const QString& title, const QString& body) {
     if (m_trayIcon && m_trayIcon->supportsMessages()) {
         m_trayIcon->showMessage(title, body, QSystemTrayIcon::Warning, 8000);
-    } else {
+    }
+#ifdef Q_OS_LINUX
+    else {
         QProcess::startDetached("notify-send", {"-a", "Fairweather", "-u", "normal", title, body});
     }
+#endif
 }
 
 void MainWindow::onTrayActivated(QSystemTrayIcon::ActivationReason reason) {

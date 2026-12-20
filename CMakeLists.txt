@@ -30,9 +30,14 @@ add_library(fairweather_core STATIC
 
 target_include_directories(fairweather_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(fairweather_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network)
-target_compile_options(fairweather_core PRIVATE -Wall -Wextra)
+target_compile_definitions(fairweather_core PUBLIC _USE_MATH_DEFINES)
+if(MSVC)
+    target_compile_options(fairweather_core PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(fairweather_core PRIVATE -Wall -Wextra)
+endif()
 
-add_executable(fairweather
+set(FAIRWEATHER_SOURCES
     src/main.cpp
     src/location_dialog.h
     src/location_dialog.cpp
@@ -42,15 +47,55 @@ add_executable(fairweather
     src/main_window.cpp
 )
 
+if(WIN32)
+    list(APPEND FAIRWEATHER_SOURCES packaging/windows/fairweather.rc)
+elseif(APPLE)
+    set(MACOS_ICON "${CMAKE_CURRENT_SOURCE_DIR}/data/fairweather.icns")
+    set_source_files_properties(${MACOS_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+    list(APPEND FAIRWEATHER_SOURCES ${MACOS_ICON})
+endif()
+
+add_executable(fairweather ${FAIRWEATHER_SOURCES})
 target_link_libraries(fairweather PRIVATE fairweather_core)
-target_compile_options(fairweather PRIVATE -Wall -Wextra)
+if(MSVC)
+    target_compile_options(fairweather PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(fairweather PRIVATE -Wall -Wextra)
+endif()
+
+if(WIN32)
+    set_target_properties(fairweather PROPERTIES WIN32_EXECUTABLE TRUE)
+elseif(APPLE)
+    set_target_properties(fairweather PROPERTIES
+        MACOSX_BUNDLE TRUE
+        OUTPUT_NAME "Fairweather"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/packaging/macos/Info.plist.in"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.fairweather.Fairweather"
+        MACOSX_BUNDLE_BUNDLE_NAME "Fairweather"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_ICON_FILE "fairweather.icns"
+    )
+endif()
 
 enable_testing()
 add_executable(fairweather_tests tests/test_fairweather.cpp)
 target_link_libraries(fairweather_tests PRIVATE fairweather_core Qt6::Test)
-target_compile_options(fairweather_tests PRIVATE -Wall -Wextra)
+if(MSVC)
+    target_compile_options(fairweather_tests PRIVATE /W4 /utf-8)
+else()
+    target_compile_options(fairweather_tests PRIVATE -Wall -Wextra)
+endif()
 add_test(NAME fairweather_tests COMMAND fairweather_tests)
 
-install(TARGETS fairweather RUNTIME DESTINATION bin)
-install(FILES data/fairweather.desktop DESTINATION share/applications)
-install(FILES data/fairweather.svg DESTINATION share/icons/hicolor/scalable/apps)
+if(UNIX AND NOT APPLE)
+    include(GNUInstallDirs)
+    install(TARGETS fairweather RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES data/fairweather.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES data/fairweather.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+    install(FILES packaging/linux/io.github.fairweather.Fairweather.metainfo.xml DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+elseif(WIN32)
+    install(TARGETS fairweather RUNTIME DESTINATION .)
+elseif(APPLE)
+    install(TARGETS fairweather BUNDLE DESTINATION .)
+endif()

@@ -16,11 +16,13 @@ if [[ ! -x "$BUILD_DIR/fairweather" ]]; then
 fi
 
 rm -rf "$STAGE_DIR"
-mkdir -p "$STAGE_DIR/DEBIAN"          "$STAGE_DIR/usr/bin"          "$STAGE_DIR/usr/share/applications"          "$STAGE_DIR/usr/share/icons/hicolor/scalable/apps"          "$STAGE_DIR/usr/share/doc/${PKG_NAME}"
+mkdir -p "$STAGE_DIR/DEBIAN"          "$STAGE_DIR/usr/bin"          "$STAGE_DIR/usr/share/applications"          "$STAGE_DIR/usr/share/icons/hicolor/scalable/apps"          "$STAGE_DIR/usr/share/metainfo" \
+         "$STAGE_DIR/usr/share/doc/${PKG_NAME}"
 
 install -m 755 "$BUILD_DIR/fairweather" "$STAGE_DIR/usr/bin/fairweather"
 install -m 644 "$ROOT_DIR/data/fairweather.desktop" "$STAGE_DIR/usr/share/applications/fairweather.desktop"
 install -m 644 "$ROOT_DIR/data/fairweather.svg" "$STAGE_DIR/usr/share/icons/hicolor/scalable/apps/fairweather.svg"
+install -m 644 "$ROOT_DIR/packaging/linux/io.github.fairweather.Fairweather.metainfo.xml" "$STAGE_DIR/usr/share/metainfo/io.github.fairweather.Fairweather.metainfo.xml"
 install -m 644 "$ROOT_DIR/README.md" "$STAGE_DIR/usr/share/doc/${PKG_NAME}/README.md"
 install -m 644 "$ROOT_DIR/LICENSE" "$STAGE_DIR/usr/share/doc/${PKG_NAME}/copyright"
 

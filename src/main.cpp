@@ -31,7 +31,7 @@ int main(int argc, char* argv[]) {
 
     if (parser.isSet(exportIconsOpt)) {
         QString baseDir = parser.value(exportIconsOpt);
-        const int sizes[] = {16, 24, 32, 48, 64, 128, 256};
+        const int sizes[] = {16, 24, 32, 48, 64, 128, 256, 512};
         for (int sz : sizes) {
             QString sub = QString("%1/%2x%2/apps").arg(baseDir).arg(sz);
             QDir().mkpath(sub);

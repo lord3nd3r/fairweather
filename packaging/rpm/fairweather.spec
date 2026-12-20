@@ -1,0 +1,44 @@
+Name:           fairweather
+Version:        0.2.0
+Release:        1%{?dist}
+Summary:        Native desktop weather client with interactive radar map and storm trackers
+License:        MIT
+URL:            https://github.com/fairweather-app/fairweather
+Packager:       Kristopher Craig <lord3nd3r@gmail.com>
+
+BuildRequires:  cmake >= 3.16
+BuildRequires:  gcc-c++
+BuildRequires:  ninja-build
+BuildRequires:  qt6-qtbase-devel
+
+%description
+Fairweather is a native Qt 6 desktop weather application featuring current
+conditions, up to 20 saved favorite locations viewable together, plain-language
+multi-day forecasts, an interactive zoomable weather map with IEM NEXRAD
+animated radar, GOES satellite tiles, and hurricane/tornado/ice storm trackers,
+US NWS severe weather alerts with desktop notifications, sun and moon astronomy,
+system tray temperature readout, and daily CSV weather observation logs.
+
+%prep
+# Built from local source tree via build-rpm.sh or source tarball
+
+%build
+cmake -S %{_sourcedir}/fairweather-%{version} -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=%{_prefix}
+cmake --build build
+
+%install
+DESTDIR=%{buildroot} cmake --install build
+QT_QPA_PLATFORM=offscreen ./build/fairweather --export-icons %{buildroot}%{_datadir}/icons/hicolor
+
+%files
+%license %{_sourcedir}/fairweather-%{version}/LICENSE
+%doc %{_sourcedir}/fairweather-%{version}/README.md
+%{_bindir}/fairweather
+%{_datadir}/applications/fairweather.desktop
+%{_datadir}/icons/hicolor/*/apps/fairweather.png
+%{_datadir}/icons/hicolor/scalable/apps/fairweather.svg
+%{_datadir}/metainfo/io.github.fairweather.Fairweather.metainfo.xml
+
+%changelog
+* Sun Dec 20 2026 Kristopher Craig <lord3nd3r@gmail.com> - 0.2.0-1
+- Cross-platform release with interactive radar map, storm trackers, and desktop icons.

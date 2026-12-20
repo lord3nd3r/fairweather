@@ -2,6 +2,7 @@
 #include "weather_utils.h"
 
 #include <QFont>
+#include <QFontDatabase>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
@@ -305,7 +306,8 @@ QIcon renderTrayIcon(WeatherCategory category, bool isDay, double tempC, UnitSys
     int val = qRound((units == UnitSystem::US) ? celsiusToFahrenheit(tempC) : tempC);
     QString tempText = QString("%1°").arg(val);
 
-    QFont font("Sans", 18, QFont::Bold);
+    QFont font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    font.setBold(true);
     font.setPixelSize(22);
     p.setFont(font);
     p.setPen(Qt::white);

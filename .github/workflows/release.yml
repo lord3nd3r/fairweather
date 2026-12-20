@@ -1,0 +1,123 @@
+name: Release Builds
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: Linux (.deb, .rpm, AppImage, source tarball)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build & packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build qt6-base-dev qt6-base-dev-tools rpm dpkg-dev desktop-file-utils libfuse2
+
+      - name: Configure, Build & Test
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+
+      - name: Build .deb, .rpm, and source tarball
+        run: |
+          ./packaging/build-deb.sh
+          ./packaging/rpm/build-rpm.sh
+          ./packaging/build-source-tarball.sh
+
+      - name: Build AppImage
+        run: |
+          curl -sSL -o /tmp/linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -sSL -o /tmp/linuxdeploy-plugin-qt https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x /tmp/linuxdeploy /tmp/linuxdeploy-plugin-qt
+          export PATH="/tmp:$PATH"
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          ./packaging/appimage/build-appimage.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: |
+            fairweather_*.deb
+            fairweather-*.rpm
+            Fairweather-*.AppImage
+            fairweather-*-src.tar.gz
+
+  windows:
+    name: Windows (Portable ZIP & NSIS Installer)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.2'
+
+      - uses: seanmiddleditch/gha-setup-ninja@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install NSIS
+        run: choco install nsis -y
+
+      - name: Build & Package Windows
+        shell: pwsh
+        run: |
+          $env:PATH += ";C:\Program Files (x86)\NSIS"
+          ./packaging/windows/build-windows.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: |
+            Fairweather-*-windows-*.zip
+            Fairweather-*-windows-*.exe
+
+  macos:
+    name: macOS (.app & .dmg)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.2'
+
+      - uses: seanmiddleditch/gha-setup-ninja@v4
+
+      - name: Build & Package macOS DMG
+        run: ./packaging/macos/build-macos.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-artifacts
+          path: Fairweather-*-macos-*.dmg
+
+  publish-release:
+    name: Attach Artifacts to GitHub Release
+    needs: [linux, windows, macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        working-directory: release-files
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-files/*
+          generate_release_notes: true

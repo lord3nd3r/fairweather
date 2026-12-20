@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.fairweather.Fairweather</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Fairweather</name>
+  <summary>Native desktop weather client with interactive radar map and storm trackers</summary>
+  <developer id="io.github.fairweather">
+    <name>Kristopher Craig</name>
+  </developer>
+  <description>
+    <p>
+      Fairweather is a native Qt 6 desktop weather application featuring current
+      conditions, up to 20 saved favorite locations viewable together, plain-language
+      7-day forecasts, an interactive zoomable weather map with animated NEXRAD radar,
+      GOES satellite imagery, hurricane/tornado/ice storm trackers, US NWS alerts,
+      sun and moon astronomy, system tray temperature readout, and daily CSV logs.
+    </p>
+  </description>
+  <launchable type="desktop-id">fairweather.desktop</launchable>
+  <categories>
+    <category>Utility</category>
+  </categories>
+  <releases>
+    <release version="0.2.0" date="2026-12-20">
+      <description>
+        <p>Added interactive zoomable weather map, NHC/SPC/WPC/NWS storm trackers, hicolor start menu icons, and cross-platform packaging for Linux, macOS, and Windows.</p>
+      </description>
+    </release>
+  </releases>
+</component>

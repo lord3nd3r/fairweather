@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QTimer>
 #include <QWidget>
+#include <functional>
 
 namespace fw {
 
