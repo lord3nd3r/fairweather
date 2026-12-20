@@ -11,7 +11,7 @@ dist/
 .vscode/
 .idea/
 CMakeUserPresets.json
-fairweather-overview.png
-fairweather-map-local.png
-fairweather-map-us.png
-fairweather-icon-256.png
+/fairweather-overview.png
+/fairweather-map-local.png
+/fairweather-map-us.png
+/fairweather-icon-256.png
