@@ -2,6 +2,17 @@
 
 Fairweather (v0.2.0) is a native cross-platform desktop weather application built with C++17 and Qt 6 for **Linux**, **macOS**, and **Windows**. It uses original code, original procedural vector icons, and free public weather data sources requiring no API key.
 
+## Screenshots
+
+### Overview — Current Conditions, Sun & Moon, and Hourly Forecast
+![Fairweather Overview showing current conditions, sun and moon astronomy, and next 12 hours](docs/screenshots/fairweather-overview.png)
+
+### Interactive Map — US Overview with Live Radar & Storm Trackers
+![Fairweather Interactive US Map showing live IEM NEXRAD radar, WPC winter snow and ice probabilities, NWS winter and severe warnings, and SPC Day 1 outlook](docs/screenshots/fairweather-map-us.png)
+
+### Interactive Map — Local View Centered on a Saved Location
+![Fairweather Interactive Map centered on Lynn Haven, Florida with live Gulf radar](docs/screenshots/fairweather-map-local.png)
+
 ## Features
 
 - **Current Conditions & Hourly Strip**: Live temperature, feels-like temperature, humidity, dew point, wind speed/direction/gusts, barometric pressure, cloud cover, precipitation, UV index, and upcoming hourly cards.

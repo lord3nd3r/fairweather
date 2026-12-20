@@ -16,7 +16,7 @@ jobs:
             name: Linux (Ubuntu 24.04)
           - os: windows-latest
             name: Windows (MSVC)
-          - os: macos-14
+          - os: macos-latest
             name: macOS (Apple Silicon)
 
     name: ${{ matrix.name }}
