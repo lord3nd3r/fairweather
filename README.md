@@ -2,6 +2,8 @@
 
 Fairweather (v0.2.0) is a native cross-platform desktop weather application built with C++17 and Qt 6 for **Linux**, **macOS**, and **Windows**. It uses original code, original procedural vector icons, and free public weather data sources requiring no API key.
 
+**[Download Fairweather v0.2.0 from GitHub Releases](https://github.com/lord3nd3r/fairweather/releases/tag/v0.2.0)**, with packages for Linux, Windows, and macOS.
+
 ## Screenshots
 
 ### Overview — Current Conditions, Sun & Moon, and Hourly Forecast
