@@ -37,7 +37,7 @@ Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE}
 Depends: libqt6core6t64 | libqt6core6, libqt6gui6t64 | libqt6gui6, libqt6widgets6t64 | libqt6widgets6, libqt6network6t64 | libqt6network6
 Recommends: libnotify-bin
-Maintainer: End3r <lord3nd3r@gmail.com>
+Maintainer: Kristopher Craig <lord3nd3r@gmail.com>
 Description: Native Linux desktop weather client
  Fairweather is a native Qt6 desktop weather application featuring current
  conditions, up to 20 saved favorite locations viewable together, plain-language
