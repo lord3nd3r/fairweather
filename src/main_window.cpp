@@ -1,0 +1,1166 @@
+#include "main_window.h"
+#include "location_dialog.h"
+#include "settings_dialog.h"
+#include "theme_manager.h"
+#include "weather_icons.h"
+#include "weather_utils.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QProcess>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QShortcut>
+#include <QSplitter>
+#include <QStatusBar>
+#include <QTableWidget>
+#include <QTabWidget>
+#include <QTextEdit>
+#include <QTimer>
+#include <QUrl>
+#include <QVBoxLayout>
+
+namespace fw {
+
+MainWindow::MainWindow(QWidget* parent)
+    : QMainWindow(parent),
+      m_client(new WeatherClient(this)),
+      m_refreshTimer(new QTimer(this)) {
+    m_settings = m_settingsMgr.load();
+    setWindowTitle("Fairweather");
+    setWindowIcon(renderAppIcon(128));
+    resize(1020, 720);
+    setMinimumSize(780, 540);
+
+    setupUi();
+    setupTray();
+    applyTheme();
+    rebuildLocationSelectors();
+    rebuildRadarSources();
+    onReloadLogClicked();
+
+    connect(m_client, &WeatherClient::weatherReady, this, &MainWindow::onWeatherReady);
+    connect(m_client, &WeatherClient::alertsReady, this, &MainWindow::onAlertsReady);
+    connect(m_client, &WeatherClient::radarStationDiscovered, this, &MainWindow::onRadarStationDiscovered);
+    connect(m_client, &WeatherClient::mediaImageReady, this, &MainWindow::onMediaImageReady);
+    connect(m_refreshTimer, &QTimer::timeout, this, &MainWindow::onRefreshAllClicked);
+
+    auto* refreshShortcut = new QShortcut(QKeySequence(Qt::Key_F5), this);
+    connect(refreshShortcut, &QShortcut::activated, this, &MainWindow::onRefreshActiveClicked);
+
+    restartAutoRefreshTimer();
+
+    // Fetch live data for all saved locations on startup
+    QTimer::singleShot(100, this, &MainWindow::onRefreshAllClicked);
+}
+
+MainWindow::~MainWindow() {
+    if (m_radarMovie) {
+        m_radarMovie->stop();
+    }
+}
+
+void MainWindow::setupUi() {
+    auto* central = new QWidget(this);
+    auto* rootLayout = new QVBoxLayout(central);
+    rootLayout->setContentsMargins(10, 10, 10, 6);
+    rootLayout->setSpacing(8);
+
+    // Top control bar
+    auto* topBar = new QHBoxLayout();
+    auto* locLabel = new QLabel("Location:");
+    locLabel->setStyleSheet("font-weight: bold;");
+    m_locationCombo = new QComboBox();
+    m_locationCombo->setMinimumWidth(240);
+    connect(m_locationCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onLocationComboChanged);
+
+    m_addLocBtn = new QPushButton("+ Add Location");
+    connect(m_addLocBtn, &QPushButton::clicked, this, &MainWindow::onAddLocationClicked);
+
+    m_refreshBtn = new QPushButton("Refresh");
+    m_refreshBtn->setToolTip("Refresh current location (F5)");
+    connect(m_refreshBtn, &QPushButton::clicked, this, &MainWindow::onRefreshActiveClicked);
+
+    m_unitsBtn = new QPushButton(m_settings.units == UnitSystem::US ? "Units: °F (US)" : "Units: °C (Metric)");
+    connect(m_unitsBtn, &QPushButton::clicked, this, &MainWindow::onToggleUnitsClicked);
+
+    m_prefsBtn = new QPushButton("Preferences");
+    connect(m_prefsBtn, &QPushButton::clicked, this, &MainWindow::onPreferencesClicked);
+
+    topBar->addWidget(locLabel);
+    topBar->addWidget(m_locationCombo, 1);
+    topBar->addWidget(m_addLocBtn);
+    topBar->addWidget(m_refreshBtn);
+    topBar->addWidget(m_unitsBtn);
+    topBar->addWidget(m_prefsBtn);
+    rootLayout->addLayout(topBar);
+
+    // Alert banner (hidden unless alerts exist)
+    m_alertBannerBtn = new QPushButton();
+    m_alertBannerBtn->setVisible(false);
+    m_alertBannerBtn->setCursor(Qt::PointingHandCursor);
+    m_alertBannerBtn->setStyleSheet(
+        "QPushButton { background-color: #b71c1c; color: #ffffff; font-weight: bold; "
+        "border: 1px solid #ff8a80; border-radius: 6px; padding: 8px 12px; text-align: left; }"
+        "QPushButton:hover { background-color: #c62828; }");
+    connect(m_alertBannerBtn, &QPushButton::clicked, this, [this]() {
+        m_tabs->setCurrentIndex(4);
+    });
+    rootLayout->addWidget(m_alertBannerBtn);
+
+    // Main tab widget
+    m_tabs = new QTabWidget();
+    setupOverviewTab();
+    setupForecastTab();
+    setupAllLocationsTab();
+    setupRadarTab();
+    setupAlertsTab();
+    setupLogTab();
+    connect(m_tabs, &QTabWidget::currentChanged, this, &MainWindow::onTabChanged);
+    rootLayout->addWidget(m_tabs, 1);
+
+    setCentralWidget(central);
+
+    // Status bar
+    m_statusUpdatedLabel = new QLabel("Ready");
+    m_statusAttribLabel = new QLabel("Data: Open-Meteo • NOAA/NWS • Zippopotam.us");
+    statusBar()->addWidget(m_statusUpdatedLabel, 1);
+    statusBar()->addPermanentWidget(m_statusAttribLabel);
+}
+
+void MainWindow::setupOverviewTab() {
+    auto* scroll = new QScrollArea();
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(12);
+
+    // Hero card
+    auto* heroCard = new QFrame();
+    heroCard->setObjectName("heroCard");
+    auto* heroLayout = new QHBoxLayout(heroCard);
+    heroLayout->setContentsMargins(18, 16, 18, 16);
+    heroLayout->setSpacing(18);
+
+    m_heroIconLabel = new QLabel();
+    m_heroIconLabel->setFixedSize(96, 96);
+    m_heroIconLabel->setAlignment(Qt::AlignCenter);
+    m_heroIconLabel->setPixmap(renderWeatherPixmap(WeatherCategory::PartlyCloudy, true, 96));
+
+    auto* heroTextCol = new QVBoxLayout();
+    m_heroLocLabel = new QLabel("Loading location...");
+    m_heroLocLabel->setStyleSheet("font-size: 16px; font-weight: bold;");
+    m_heroTempLabel = new QLabel("--°");
+    m_heroTempLabel->setStyleSheet("font-size: 42px; font-weight: bold;");
+    m_heroCondLabel = new QLabel("Fetching current conditions...");
+    m_heroCondLabel->setStyleSheet("font-size: 16px;");
+    m_heroSubLabel = new QLabel("Feels like -- • High -- / Low --");
+    m_heroSubLabel->setStyleSheet("font-size: 13px;");
+
+    heroTextCol->addWidget(m_heroLocLabel);
+    heroTextCol->addWidget(m_heroTempLabel);
+    heroTextCol->addWidget(m_heroCondLabel);
+    heroTextCol->addWidget(m_heroSubLabel);
+
+    heroLayout->addWidget(m_heroIconLabel);
+    heroLayout->addLayout(heroTextCol, 1);
+    layout->addWidget(heroCard);
+
+    // Middle row: Conditions details + Sun & Moon
+    auto* midRow = new QHBoxLayout();
+    midRow->setSpacing(12);
+
+    auto* detailsCard = new QFrame();
+    detailsCard->setObjectName("card");
+    auto* detailsGrid = new QGridLayout(detailsCard);
+    detailsGrid->setContentsMargins(14, 12, 14, 12);
+    detailsGrid->setSpacing(8);
+
+    auto* detailsTitle = new QLabel("Current Conditions");
+    detailsTitle->setStyleSheet("font-size: 14px; font-weight: bold;");
+    detailsGrid->addWidget(detailsTitle, 0, 0, 1, 4);
+
+    auto addStat = [&](int row, int col, const QString& labelText, QLabel*& valLabel) {
+        auto* k = new QLabel(labelText);
+        k->setStyleSheet("font-weight: bold;");
+        valLabel = new QLabel("--");
+        detailsGrid->addWidget(k, row, col);
+        detailsGrid->addWidget(valLabel, row, col + 1);
+    };
+
+    addStat(1, 0, "Humidity:", m_humidityVal);
+    addStat(1, 2, "Dew Point:", m_dewPointVal);
+    addStat(2, 0, "Wind:", m_windVal);
+    addStat(2, 2, "Wind Gusts:", m_gustsVal);
+    addStat(3, 0, "Pressure:", m_pressureVal);
+    addStat(3, 2, "Cloud Cover:", m_cloudVal);
+    addStat(4, 0, "Precipitation:", m_precipVal);
+    addStat(4, 2, "Max UV Today:", m_uvVal);
+
+    auto* astroCard = new QFrame();
+    astroCard->setObjectName("card");
+    auto* astroLayout = new QVBoxLayout(astroCard);
+    astroLayout->setContentsMargins(14, 12, 14, 12);
+    astroLayout->setSpacing(8);
+
+    auto* astroTitle = new QLabel("Sun & Moon");
+    astroTitle->setStyleSheet("font-size: 14px; font-weight: bold;");
+    astroLayout->addWidget(astroTitle);
+
+    auto* sunGrid = new QGridLayout();
+    auto* srLbl = new QLabel("Sunrise:");
+    srLbl->setStyleSheet("font-weight: bold;");
+    m_sunriseVal = new QLabel("--");
+    auto* ssLbl = new QLabel("Sunset:");
+    ssLbl->setStyleSheet("font-weight: bold;");
+    m_sunsetVal = new QLabel("--");
+    auto* dlLbl = new QLabel("Daylight:");
+    dlLbl->setStyleSheet("font-weight: bold;");
+    m_dayLengthVal = new QLabel("--");
+    sunGrid->addWidget(srLbl, 0, 0);
+    sunGrid->addWidget(m_sunriseVal, 0, 1);
+    sunGrid->addWidget(ssLbl, 1, 0);
+    sunGrid->addWidget(m_sunsetVal, 1, 1);
+    sunGrid->addWidget(dlLbl, 2, 0);
+    sunGrid->addWidget(m_dayLengthVal, 2, 1);
+    astroLayout->addLayout(sunGrid);
+
+    auto* moonRow = new QHBoxLayout();
+    m_moonIconLabel = new QLabel();
+    m_moonIconLabel->setFixedSize(56, 56);
+    m_moonInfoLabel = new QLabel("--");
+    m_moonInfoLabel->setWordWrap(true);
+    moonRow->addWidget(m_moonIconLabel);
+    moonRow->addWidget(m_moonInfoLabel, 1);
+    astroLayout->addLayout(moonRow);
+
+    midRow->addWidget(detailsCard, 3);
+    midRow->addWidget(astroCard, 2);
+    layout->addLayout(midRow);
+
+    // Hourly card
+    auto* hourlyCard = new QFrame();
+    hourlyCard->setObjectName("card");
+    auto* hourlyCardLayout = new QVBoxLayout(hourlyCard);
+    hourlyCardLayout->setContentsMargins(14, 10, 14, 10);
+    auto* hourlyTitle = new QLabel("Next 12 Hours");
+    hourlyTitle->setStyleSheet("font-size: 14px; font-weight: bold;");
+    hourlyCardLayout->addWidget(hourlyTitle);
+
+    m_hourlyContainer = new QWidget();
+    m_hourlyLayout = new QHBoxLayout(m_hourlyContainer);
+    m_hourlyLayout->setContentsMargins(0, 4, 0, 4);
+    m_hourlyLayout->setSpacing(8);
+    hourlyCardLayout->addWidget(m_hourlyContainer);
+    layout->addWidget(hourlyCard);
+
+    // Today's plain-language outlook
+    auto* plainCard = new QFrame();
+    plainCard->setObjectName("card");
+    auto* plainLayout = new QVBoxLayout(plainCard);
+    plainLayout->setContentsMargins(14, 10, 14, 10);
+    auto* plainTitle = new QLabel("Today's Outlook");
+    plainTitle->setStyleSheet("font-size: 14px; font-weight: bold;");
+    m_todayPlainLabel = new QLabel("Waiting for forecast data...");
+    m_todayPlainLabel->setWordWrap(true);
+    plainLayout->addWidget(plainTitle);
+    plainLayout->addWidget(m_todayPlainLabel);
+    layout->addWidget(plainCard);
+
+    layout->addStretch();
+    scroll->setWidget(page);
+    m_tabs->addTab(scroll, "Overview");
+}
+
+void MainWindow::setupForecastTab() {
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(10);
+
+    auto* splitter = new QSplitter(Qt::Vertical);
+
+    m_forecastTable = new QTableWidget(0, 7);
+    m_forecastTable->setHorizontalHeaderLabels(
+        {"Day", "Conditions", "High", "Low", "Precip %", "Precip", "Max Wind"});
+    m_forecastTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_forecastTable->verticalHeader()->setVisible(false);
+    m_forecastTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_forecastTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_forecastTable->setAlternatingRowColors(true);
+
+    auto* plainBox = new QWidget();
+    auto* plainLayout = new QVBoxLayout(plainBox);
+    plainLayout->setContentsMargins(0, 6, 0, 0);
+    auto* plainHeading = new QLabel("Plain-Language Multi-Day Forecast");
+    plainHeading->setStyleSheet("font-size: 14px; font-weight: bold;");
+    m_plainForecastText = new QTextEdit();
+    m_plainForecastText->setReadOnly(true);
+    plainLayout->addWidget(plainHeading);
+    plainLayout->addWidget(m_plainForecastText, 1);
+
+    splitter->addWidget(m_forecastTable);
+    splitter->addWidget(plainBox);
+    splitter->setStretchFactor(0, 3);
+    splitter->setStretchFactor(1, 4);
+
+    layout->addWidget(splitter, 1);
+    m_tabs->addTab(page, "7-Day Forecast");
+}
+
+void MainWindow::setupAllLocationsTab() {
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(8);
+
+    auto* bar = new QHBoxLayout();
+    m_locCountLabel = new QLabel("0 / 20 saved locations");
+    m_locCountLabel->setStyleSheet("font-weight: bold;");
+
+    auto* refreshAllBtn = new QPushButton("Refresh All");
+    connect(refreshAllBtn, &QPushButton::clicked, this, &MainWindow::onRefreshAllClicked);
+
+    auto* addBtn = new QPushButton("+ Add Location");
+    connect(addBtn, &QPushButton::clicked, this, &MainWindow::onAddLocationClicked);
+
+    auto* removeBtn = new QPushButton("Remove Selected");
+    connect(removeBtn, &QPushButton::clicked, this, &MainWindow::onRemoveLocationClicked);
+
+    bar->addWidget(m_locCountLabel);
+    bar->addStretch();
+    bar->addWidget(refreshAllBtn);
+    bar->addWidget(addBtn);
+    bar->addWidget(removeBtn);
+    layout->addLayout(bar);
+
+    m_allLocTable = new QTableWidget(0, 8);
+    m_allLocTable->setHorizontalHeaderLabels(
+        {"Location", "Temp", "Feels Like", "Condition", "Humidity", "Wind", "Alerts", "Updated"});
+    m_allLocTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_allLocTable->verticalHeader()->setVisible(false);
+    m_allLocTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_allLocTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_allLocTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_allLocTable->setAlternatingRowColors(true);
+    connect(m_allLocTable, &QTableWidget::cellDoubleClicked,
+            this, &MainWindow::onAllLocationsDoubleClicked);
+
+    layout->addWidget(m_allLocTable, 1);
+
+    auto* hint = new QLabel("Tip: Double-click any location to make it active and view its full forecast.");
+    hint->setStyleSheet("font-style: italic;");
+    layout->addWidget(hint);
+
+    m_tabs->addTab(page, "All Locations");
+}
+
+void MainWindow::setupRadarTab() {
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(8);
+
+    auto* bar = new QHBoxLayout();
+    auto* srcLbl = new QLabel("Imagery Source:");
+    srcLbl->setStyleSheet("font-weight: bold;");
+    m_radarSourceCombo = new QComboBox();
+    m_radarSourceCombo->setMinimumWidth(320);
+    connect(m_radarSourceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onRadarSourceChanged);
+
+    m_radarRefreshBtn = new QPushButton("Refresh Image");
+    connect(m_radarRefreshBtn, &QPushButton::clicked, this, &MainWindow::onRefreshRadarClicked);
+
+    m_radarStatusLabel = new QLabel("Select a radar or satellite layer.");
+
+    bar->addWidget(srcLbl);
+    bar->addWidget(m_radarSourceCombo);
+    bar->addWidget(m_radarRefreshBtn);
+    bar->addWidget(m_radarStatusLabel, 1);
+    layout->addLayout(bar);
+
+    m_radarImageLabel = new QLabel("Loading imagery...");
+    m_radarImageLabel->setAlignment(Qt::AlignCenter);
+    m_radarImageLabel->setMinimumHeight(380);
+    m_radarImageLabel->setFrameShape(QFrame::StyledPanel);
+    m_radarImageLabel->setStyleSheet("background-color: #101620; color: #c7d5e8;");
+    layout->addWidget(m_radarImageLabel, 1);
+
+    auto* attrib = new QLabel("Public imagery provided by NOAA National Weather Service (radar.weather.gov) and NOAA NESDIS GOES-19 / GOES-18.");
+    attrib->setStyleSheet("font-size: 11px;");
+    layout->addWidget(attrib);
+
+    m_tabs->addTab(page, "Radar && Satellite");
+}
+
+void MainWindow::setupAlertsTab() {
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(8);
+
+    m_alertsHeaderLabel = new QLabel("US Weather Warnings & Advisories (NOAA / National Weather Service)");
+    m_alertsHeaderLabel->setStyleSheet("font-size: 14px; font-weight: bold;");
+    layout->addWidget(m_alertsHeaderLabel);
+
+    m_alertsText = new QTextEdit();
+    m_alertsText->setReadOnly(true);
+    layout->addWidget(m_alertsText, 1);
+
+    m_tabs->addTab(page, "Alerts");
+}
+
+void MainWindow::setupLogTab() {
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(8);
+
+    auto* bar = new QHBoxLayout();
+    m_logPathLabel = new QLabel(QString("Daily log: %1").arg(m_logger.logFilePathForDate()));
+    auto* logNowBtn = new QPushButton("Log Observation Now");
+    connect(logNowBtn, &QPushButton::clicked, this, &MainWindow::onLogNowClicked);
+    auto* reloadBtn = new QPushButton("Reload");
+    connect(reloadBtn, &QPushButton::clicked, this, &MainWindow::onReloadLogClicked);
+    auto* openDirBtn = new QPushButton("Open Logs Folder");
+    connect(openDirBtn, &QPushButton::clicked, this, &MainWindow::onOpenLogsFolderClicked);
+
+    bar->addWidget(m_logPathLabel, 1);
+    bar->addWidget(logNowBtn);
+    bar->addWidget(reloadBtn);
+    bar->addWidget(openDirBtn);
+    layout->addLayout(bar);
+
+    m_logViewer = new QPlainTextEdit();
+    m_logViewer->setReadOnly(true);
+    m_logViewer->setFont(QFont("Monospace", 9));
+    layout->addWidget(m_logViewer, 1);
+
+    m_tabs->addTab(page, "Daily Log");
+}
+
+void MainWindow::setupTray() {
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+        return;
+    }
+
+    m_trayIcon = new QSystemTrayIcon(renderAppIcon(64), this);
+    m_trayIcon->setToolTip("Fairweather — Loading...");
+
+    m_trayMenu = new QMenu(this);
+    auto* toggleAct = m_trayMenu->addAction("Show / Hide Fairweather");
+    connect(toggleAct, &QAction::triggered, this, [this]() {
+        if (isVisible()) {
+            hide();
+        } else {
+            showNormal();
+            raise();
+            activateWindow();
+        }
+    });
+
+    auto* refreshAct = m_trayMenu->addAction("Refresh All Locations");
+    connect(refreshAct, &QAction::triggered, this, &MainWindow::onRefreshAllClicked);
+
+    m_trayLocationsMenu = m_trayMenu->addMenu("Locations");
+    m_trayMenu->addSeparator();
+
+    auto* quitAct = m_trayMenu->addAction("Quit Fairweather");
+    connect(quitAct, &QAction::triggered, this, &MainWindow::onQuitTriggered);
+
+    m_trayIcon->setContextMenu(m_trayMenu);
+    connect(m_trayIcon, &QSystemTrayIcon::activated, this, &MainWindow::onTrayActivated);
+    m_trayIcon->show();
+}
+
+void MainWindow::applyTheme() {
+    qApp->setStyleSheet(themeStylesheet(m_settings.theme));
+}
+
+void MainWindow::rebuildLocationSelectors() {
+    m_locationCombo->blockSignals(true);
+    m_locationCombo->clear();
+    for (const auto& loc : m_settings.locations) {
+        m_locationCombo->addItem(loc.displayName(), loc.id);
+    }
+    if (m_settings.activeLocationIndex >= 0 && m_settings.activeLocationIndex < m_settings.locations.size()) {
+        m_locationCombo->setCurrentIndex(m_settings.activeLocationIndex);
+    }
+    m_locationCombo->blockSignals(false);
+
+    if (m_trayLocationsMenu) {
+        m_trayLocationsMenu->clear();
+        for (int i = 0; i < m_settings.locations.size(); ++i) {
+            auto* act = m_trayLocationsMenu->addAction(m_settings.locations[i].displayName());
+            act->setCheckable(true);
+            act->setChecked(i == m_settings.activeLocationIndex);
+            connect(act, &QAction::triggered, this, [this, i]() {
+                m_locationCombo->setCurrentIndex(i);
+            });
+        }
+    }
+
+    m_locCountLabel->setText(QString("%1 / %2 saved locations")
+                                 .arg(m_settings.locations.size())
+                                 .arg(kMaxFavoriteLocations));
+    updateAllLocationsTable();
+}
+
+void MainWindow::rebuildRadarSources() {
+    QString prevKey = m_radarSourceCombo->currentData().toString();
+    m_radarSourceCombo->blockSignals(true);
+    m_radarSourceCombo->clear();
+
+    const Location* loc = activeLocation();
+    if (loc && !loc->radarStation.isEmpty()) {
+        QString st = loc->radarStation.toUpper();
+        m_radarSourceCombo->addItem(
+            QString("Local Doppler Radar — %1 (Static)").arg(st),
+            QString("https://radar.weather.gov/ridge/standard/%1_0.gif").arg(st));
+        m_radarSourceCombo->addItem(
+            QString("Local Doppler Radar — %1 (Animated Loop)").arg(st),
+            QString("https://radar.weather.gov/ridge/standard/%1_loop.gif").arg(st));
+    }
+
+    m_radarSourceCombo->addItem("US National Radar — CONUS (Static)",
+                                "https://radar.weather.gov/ridge/standard/CONUS_0.gif");
+    m_radarSourceCombo->addItem("US National Radar — CONUS (Animated Loop)",
+                                "https://radar.weather.gov/ridge/standard/CONUS_loop.gif");
+    m_radarSourceCombo->addItem("GOES-19 East Satellite — CONUS GeoColor",
+                                "https://cdn.star.nesdis.noaa.gov/GOES19/ABI/CONUS/GEOCOLOR/1250x750.jpg");
+    m_radarSourceCombo->addItem("GOES-19 East Satellite — CONUS Infrared",
+                                "https://cdn.star.nesdis.noaa.gov/GOES19/ABI/CONUS/13/1250x750.jpg");
+    m_radarSourceCombo->addItem("GOES-18 West Satellite — CONUS GeoColor",
+                                "https://cdn.star.nesdis.noaa.gov/GOES18/ABI/CONUS/GEOCOLOR/1250x750.jpg");
+
+    int idx = m_radarSourceCombo->findData(prevKey);
+    m_radarSourceCombo->setCurrentIndex(idx >= 0 ? idx : 0);
+    m_radarSourceCombo->blockSignals(false);
+}
+
+void MainWindow::restartAutoRefreshTimer() {
+    m_refreshTimer->stop();
+    m_refreshTimer->start(m_settings.refreshIntervalMinutes * 60 * 1000);
+}
+
+const Location* MainWindow::activeLocation() const {
+    if (m_settings.activeLocationIndex >= 0 && m_settings.activeLocationIndex < m_settings.locations.size()) {
+        return &m_settings.locations[m_settings.activeLocationIndex];
+    }
+    return nullptr;
+}
+
+QString MainWindow::activeLocationId() const {
+    const Location* loc = activeLocation();
+    return loc ? loc->id : QString();
+}
+
+void MainWindow::onLocationComboChanged(int index) {
+    if (index < 0 || index >= m_settings.locations.size()) return;
+    m_settings.activeLocationIndex = index;
+    m_settingsMgr.save(m_settings);
+    rebuildLocationSelectors();
+    rebuildRadarSources();
+    updateActiveViews();
+    if (m_tabs->currentIndex() == 3) {
+        onRefreshRadarClicked();
+    }
+}
+
+void MainWindow::onAddLocationClicked() {
+    if (m_settings.locations.size() >= kMaxFavoriteLocations) {
+        QMessageBox::information(
+            this, "Location Limit Reached",
+            QString("Fairweather supports up to %1 saved favorite locations. Remove one first to add another.")
+                .arg(kMaxFavoriteLocations));
+        return;
+    }
+
+    LocationDialog dlg(m_client, this);
+    if (dlg.exec() == QDialog::Accepted) {
+        Location loc = dlg.selectedLocation();
+        if (!loc.isValid()) return;
+
+        for (int i = 0; i < m_settings.locations.size(); ++i) {
+            if (m_settings.locations[i].id == loc.id) {
+                m_settings.activeLocationIndex = i;
+                m_settingsMgr.save(m_settings);
+                rebuildLocationSelectors();
+                updateActiveViews();
+                return;
+            }
+        }
+
+        m_settings.locations.append(loc);
+        m_settings.activeLocationIndex = m_settings.locations.size() - 1;
+        m_settingsMgr.save(m_settings);
+        rebuildLocationSelectors();
+        rebuildRadarSources();
+        m_client->fetchWeather(loc);
+    }
+}
+
+void MainWindow::onRemoveLocationClicked() {
+    int row = m_allLocTable->currentRow();
+    if (row < 0 || row >= m_settings.locations.size()) return;
+    if (m_settings.locations.size() <= 1) {
+        QMessageBox::information(this, "Cannot Remove", "At least one favorite location must remain.");
+        return;
+    }
+
+    QString removedId = m_settings.locations[row].id;
+    m_settings.locations.removeAt(row);
+    m_snapshots.remove(removedId);
+    if (m_settings.activeLocationIndex >= m_settings.locations.size()) {
+        m_settings.activeLocationIndex = m_settings.locations.size() - 1;
+    }
+    m_settingsMgr.save(m_settings);
+    rebuildLocationSelectors();
+    rebuildRadarSources();
+    updateActiveViews();
+}
+
+void MainWindow::onRefreshActiveClicked() {
+    const Location* loc = activeLocation();
+    if (!loc) return;
+    m_statusUpdatedLabel->setText(QString("Refreshing %1...").arg(loc->displayName()));
+    m_client->fetchWeather(*loc);
+    if (m_tabs->currentIndex() == 3) {
+        onRefreshRadarClicked();
+    }
+}
+
+void MainWindow::onRefreshAllClicked() {
+    if (m_settings.locations.isEmpty()) return;
+    m_statusUpdatedLabel->setText(
+        QString("Refreshing %1 location(s)...").arg(m_settings.locations.size()));
+    for (const auto& loc : m_settings.locations) {
+        m_client->fetchWeather(loc);
+    }
+}
+
+void MainWindow::onToggleUnitsClicked() {
+    m_settings.units = (m_settings.units == UnitSystem::US) ? UnitSystem::Metric : UnitSystem::US;
+    m_unitsBtn->setText(m_settings.units == UnitSystem::US ? "Units: °F (US)" : "Units: °C (Metric)");
+    m_settingsMgr.save(m_settings);
+    updateActiveViews();
+    updateAllLocationsTable();
+}
+
+void MainWindow::onPreferencesClicked() {
+    SettingsDialog dlg(m_settings, this);
+    if (dlg.exec() == QDialog::Accepted) {
+        m_settings = dlg.updatedSettings();
+        m_settingsMgr.save(m_settings);
+        m_unitsBtn->setText(m_settings.units == UnitSystem::US ? "Units: °F (US)" : "Units: °C (Metric)");
+        applyTheme();
+        restartAutoRefreshTimer();
+        updateActiveViews();
+        updateAllLocationsTable();
+    }
+}
+
+void MainWindow::onTabChanged(int index) {
+    if (index == 3 && !m_radarLoadedOnce) {
+        m_radarLoadedOnce = true;
+        onRefreshRadarClicked();
+    } else if (index == 5) {
+        onReloadLogClicked();
+    }
+}
+
+void MainWindow::onRadarSourceChanged(int) {
+    if (m_tabs->currentIndex() == 3 || m_radarLoadedOnce) {
+        onRefreshRadarClicked();
+    }
+}
+
+void MainWindow::onRefreshRadarClicked() {
+    QString urlStr = m_radarSourceCombo->currentData().toString();
+    if (urlStr.isEmpty()) return;
+    m_radarStatusLabel->setText("Downloading imagery...");
+    m_radarRefreshBtn->setEnabled(false);
+    m_client->fetchMediaImage(QUrl(urlStr), urlStr);
+}
+
+void MainWindow::onLogNowClicked() {
+    QString id = activeLocationId();
+    if (!m_snapshots.contains(id) || !m_snapshots[id].hasData()) {
+        QMessageBox::information(this, "No Data", "No weather observation loaded yet to log.");
+        return;
+    }
+    if (m_logger.appendObservation(m_snapshots[id], m_settings.units)) {
+        onReloadLogClicked();
+        m_statusUpdatedLabel->setText("Observation logged to daily CSV.");
+    }
+}
+
+void MainWindow::onReloadLogClicked() {
+    m_logPathLabel->setText(QString("Daily log: %1").arg(m_logger.logFilePathForDate()));
+    QString content = m_logger.readLogForDate();
+    if (content.isEmpty()) {
+        m_logViewer->setPlainText("(No observations logged yet today.)");
+    } else {
+        m_logViewer->setPlainText(content);
+    }
+}
+
+void MainWindow::onOpenLogsFolderClicked() {
+    QDir().mkpath(m_logger.logDirectory());
+    QDesktopServices::openUrl(QUrl::fromLocalFile(m_logger.logDirectory()));
+}
+
+void MainWindow::onAllLocationsDoubleClicked(int row, int) {
+    if (row >= 0 && row < m_settings.locations.size()) {
+        m_locationCombo->setCurrentIndex(row);
+        m_tabs->setCurrentIndex(0);
+    }
+}
+
+void MainWindow::onWeatherReady(const WeatherSnapshot& incoming) {
+    WeatherSnapshot merged = incoming;
+    // Preserve previously fetched alerts while fresh alerts arrive asynchronously
+    if (m_snapshots.contains(incoming.location.id)) {
+        merged.alerts = m_snapshots[incoming.location.id].alerts;
+    }
+    m_snapshots.insert(merged.location.id, merged);
+
+    if (merged.hasData() && m_settings.dailyLoggingEnabled && merged.location.id == activeLocationId()) {
+        m_logger.appendObservation(merged, m_settings.units);
+        if (m_tabs->currentIndex() == 5) {
+            onReloadLogClicked();
+        }
+    }
+
+    updateAllLocationsTable();
+    if (merged.location.id == activeLocationId()) {
+        updateActiveViews();
+        if (!merged.errorMessage.isEmpty()) {
+            m_statusUpdatedLabel->setText(merged.errorMessage);
+        } else {
+            m_statusUpdatedLabel->setText(
+                QString("Updated %1 • Auto-refresh every %2 min")
+                    .arg(merged.fetchedAt.toString("h:mm:ss AP"))
+                    .arg(m_settings.refreshIntervalMinutes));
+        }
+    }
+}
+
+void MainWindow::onAlertsReady(const QString& locationId, const QVector<WeatherAlert>& alerts, const QString&) {
+    if (!m_snapshots.contains(locationId)) {
+        WeatherSnapshot placeholder;
+        placeholder.location.id = locationId;
+        m_snapshots.insert(locationId, placeholder);
+    }
+    m_snapshots[locationId].alerts = alerts;
+
+    // Notify for newly discovered alerts
+    if (m_settings.notificationsEnabled) {
+        for (const auto& a : alerts) {
+            QString key = a.id.isEmpty() ? (locationId + ":" + a.event + ":" + a.headline) : a.id;
+            if (!m_notifiedAlertIds.contains(key)) {
+                m_notifiedAlertIds.insert(key);
+                sendDesktopNotification(
+                    QString("Fairweather Alert: %1").arg(a.event),
+                    a.headline.isEmpty() ? a.description.left(200) : a.headline);
+            }
+        }
+    }
+
+    updateAllLocationsTable();
+    if (locationId == activeLocationId()) {
+        updateActiveViews();
+    }
+}
+
+void MainWindow::onRadarStationDiscovered(const QString& locationId, const QString& radarStation) {
+    bool changed = false;
+    for (auto& loc : m_settings.locations) {
+        if (loc.id == locationId && loc.radarStation != radarStation) {
+            loc.radarStation = radarStation;
+            changed = true;
+        }
+    }
+    if (changed) {
+        m_settingsMgr.save(m_settings);
+        if (locationId == activeLocationId()) {
+            rebuildRadarSources();
+        }
+    }
+}
+
+void MainWindow::onMediaImageReady(const QString&, const QByteArray& data, const QString& contentType, const QString& error) {
+    m_radarRefreshBtn->setEnabled(true);
+    if (!error.isEmpty() || data.isEmpty()) {
+        m_radarStatusLabel->setText(error.isEmpty() ? "Empty image response." : error);
+        return;
+    }
+
+    // Stop any previous animation
+    if (m_radarMovie) {
+        m_radarMovie->stop();
+        m_radarImageLabel->setMovie(nullptr);
+        delete m_radarMovie;
+        m_radarMovie = nullptr;
+    }
+    if (m_radarBuffer) {
+        delete m_radarBuffer;
+        m_radarBuffer = nullptr;
+    }
+
+    m_radarRawBytes = data;
+    bool isGif = contentType.contains("gif", Qt::CaseInsensitive) || data.startsWith("GIF8");
+
+    if (isGif) {
+        m_radarBuffer = new QBuffer(&m_radarRawBytes, this);
+        m_radarBuffer->open(QIODevice::ReadOnly);
+        m_radarMovie = new QMovie(m_radarBuffer, "gif", this);
+        if (m_radarMovie->isValid() && m_radarMovie->frameCount() > 1) {
+            m_radarStaticPixmap = QPixmap();
+            m_radarImageLabel->setMovie(m_radarMovie);
+            m_radarMovie->start();
+            m_radarStatusLabel->setText(
+                QString("Animated loop loaded (%1 frames) • %2")
+                    .arg(m_radarMovie->frameCount())
+                    .arg(QTime::currentTime().toString("h:mm:ss AP")));
+            return;
+        }
+        // Single-frame GIF: fall through to QPixmap for crisp smooth scaling
+        delete m_radarMovie;
+        m_radarMovie = nullptr;
+        delete m_radarBuffer;
+        m_radarBuffer = nullptr;
+    }
+
+    QPixmap pm;
+    if (!pm.loadFromData(data)) {
+        m_radarStatusLabel->setText("Could not decode imagery.");
+        return;
+    }
+    m_radarStaticPixmap = pm;
+    updateRadarPixmapDisplay();
+    m_radarStatusLabel->setText(
+        QString("Loaded (%1×%2) • %3")
+            .arg(pm.width())
+            .arg(pm.height())
+            .arg(QTime::currentTime().toString("h:mm:ss AP")));
+}
+
+void MainWindow::updateRadarPixmapDisplay() {
+    if (m_radarStaticPixmap.isNull()) return;
+    QSize target = m_radarImageLabel->size() - QSize(12, 12);
+    if (target.width() < 100 || target.height() < 100) {
+        target = QSize(860, 480);
+    }
+    m_radarImageLabel->setPixmap(
+        m_radarStaticPixmap.scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+}
+
+void MainWindow::updateActiveViews() {
+    QString id = activeLocationId();
+    WeatherSnapshot snap = m_snapshots.value(id);
+    if (snap.location.name.isEmpty() && activeLocation()) {
+        snap.location = *activeLocation();
+    }
+
+    // Alert banner
+    if (!snap.alerts.isEmpty()) {
+        QString firstEvent = snap.alerts.first().event;
+        QString bannerText = (snap.alerts.size() == 1)
+            ? QString("⚠ Active Weather Alert: %1 — Click to view details").arg(firstEvent)
+            : QString("⚠ %1 Active Weather Alerts (%2 and more) — Click to view details")
+                  .arg(snap.alerts.size())
+                  .arg(firstEvent);
+        m_alertBannerBtn->setText(bannerText);
+        m_alertBannerBtn->setVisible(true);
+        m_tabs->setTabText(4, QString("Alerts (%1)").arg(snap.alerts.size()));
+    } else {
+        m_alertBannerBtn->setVisible(false);
+        m_tabs->setTabText(4, "Alerts");
+    }
+
+    updateOverviewView(snap);
+    updateForecastView(snap);
+    updateAlertsView(snap);
+    updateTrayForActive();
+}
+
+void MainWindow::updateOverviewView(const WeatherSnapshot& snap) {
+    m_heroLocLabel->setText(snap.location.displayName());
+
+    // Moon info is always computable locally
+    MoonInfo moon = calculateMoonInfo(QDateTime::currentDateTimeUtc());
+    m_moonIconLabel->setPixmap(renderMoonPixmap(moon.phaseFraction, 56));
+    m_moonInfoLabel->setText(
+        QString("<b>%1</b><br>Illumination: %2%<br>Age: %3 days<br>Full: %4d • New: %5d")
+            .arg(moon.phaseName)
+            .arg(qRound(moon.illuminationPercent))
+            .arg(moon.ageDays, 0, 'f', 1)
+            .arg(moon.daysToFullMoon)
+            .arg(moon.daysToNewMoon));
+
+    if (!snap.hasData()) {
+        m_heroTempLabel->setText("--°");
+        m_heroCondLabel->setText(snap.errorMessage.isEmpty() ? "Loading weather data..." : snap.errorMessage);
+        m_heroSubLabel->setText("Feels like -- • High -- / Low --");
+        return;
+    }
+
+    const auto& c = snap.current;
+    WeatherCategory cat = weatherCodeCategory(c.weatherCode);
+    m_heroIconLabel->setPixmap(renderWeatherPixmap(cat, c.isDay, 96));
+    m_heroTempLabel->setText(formatTemp(c.temperatureC, m_settings.units, 0));
+    m_heroCondLabel->setText(weatherCodeDescription(c.weatherCode));
+
+    QString hiLo = "";
+    if (!snap.daily.isEmpty()) {
+        hiLo = QString(" • High %1 / Low %2")
+                   .arg(formatTemp(snap.daily[0].tempMaxC, m_settings.units, 0),
+                        formatTemp(snap.daily[0].tempMinC, m_settings.units, 0));
+    }
+    m_heroSubLabel->setText(
+        QString("Feels like %1%2").arg(formatTemp(c.apparentTempC, m_settings.units, 0), hiLo));
+
+    double dewC = calculateDewPointC(c.temperatureC, c.humidityPercent);
+    m_humidityVal->setText(QString("%1%").arg(c.humidityPercent));
+    m_dewPointVal->setText(formatTemp(dewC, m_settings.units, 0));
+    m_windVal->setText(formatWind(c.windSpeedKmh, c.windDirectionDeg, m_settings.units));
+    m_gustsVal->setText(formatWindSpeed(c.windGustsKmh, m_settings.units));
+    m_pressureVal->setText(formatPressure(c.pressureHpa, m_settings.units));
+    m_cloudVal->setText(QString("%1%").arg(c.cloudCoverPercent));
+    m_precipVal->setText(formatPrecip(c.precipitationMm, m_settings.units));
+
+    if (!snap.daily.isEmpty()) {
+        const auto& today = snap.daily[0];
+        m_uvVal->setText(QString::number(today.uvIndexMax, 'f', 1));
+        m_sunriseVal->setText(formatIsoTimeLocal(today.sunriseIso));
+        m_sunsetVal->setText(formatIsoTimeLocal(today.sunsetIso));
+        m_dayLengthVal->setText(calculateDayLength(today.sunriseIso, today.sunsetIso));
+        m_todayPlainLabel->setText(buildDayPlainForecast(today, m_settings.units, true));
+    }
+
+    // Rebuild Next 12 Hours strip
+    QLayoutItem* child = nullptr;
+    while ((child = m_hourlyLayout->takeAt(0)) != nullptr) {
+        if (child->widget()) child->widget()->deleteLater();
+        delete child;
+    }
+
+    QDateTime now = QDateTime::currentDateTime();
+    int shown = 0;
+    for (const auto& h : snap.hourly) {
+        if (!h.time.isValid()) continue;
+        if (h.time < now.addSecs(-3600)) continue;
+        if (shown >= 8) break;
+
+        auto* box = new QFrame();
+        box->setObjectName("card");
+        auto* vl = new QVBoxLayout(box);
+        vl->setContentsMargins(6, 6, 6, 6);
+        vl->setSpacing(2);
+
+        auto* tLbl = new QLabel(h.time.toString("h AP"));
+        tLbl->setAlignment(Qt::AlignCenter);
+        tLbl->setStyleSheet("font-size: 11px; font-weight: bold;");
+
+        auto* iLbl = new QLabel();
+        iLbl->setAlignment(Qt::AlignCenter);
+        iLbl->setPixmap(renderWeatherPixmap(weatherCodeCategory(h.weatherCode), h.isDay, 32));
+
+        auto* tmpLbl = new QLabel(formatTempShort(h.temperatureC, m_settings.units));
+        tmpLbl->setAlignment(Qt::AlignCenter);
+        tmpLbl->setStyleSheet("font-size: 13px; font-weight: bold;");
+
+        auto* pLbl = new QLabel(QString("%1%").arg(h.precipProbability));
+        pLbl->setAlignment(Qt::AlignCenter);
+        pLbl->setStyleSheet("font-size: 10px;");
+
+        vl->addWidget(tLbl);
+        vl->addWidget(iLbl);
+        vl->addWidget(tmpLbl);
+        vl->addWidget(pLbl);
+
+        m_hourlyLayout->addWidget(box);
+        ++shown;
+    }
+}
+
+void MainWindow::updateForecastView(const WeatherSnapshot& snap) {
+    m_forecastTable->setRowCount(snap.daily.size());
+    for (int i = 0; i < snap.daily.size(); ++i) {
+        const auto& d = snap.daily[i];
+        QString dayStr = (i == 0) ? QString("Today (%1)").arg(d.date.toString("MMM d"))
+                                  : d.date.toString("ddd, MMM d");
+        m_forecastTable->setItem(i, 0, new QTableWidgetItem(dayStr));
+        m_forecastTable->setItem(i, 1, new QTableWidgetItem(weatherCodeDescription(d.weatherCode)));
+        m_forecastTable->setItem(i, 2, new QTableWidgetItem(formatTemp(d.tempMaxC, m_settings.units, 0)));
+        m_forecastTable->setItem(i, 3, new QTableWidgetItem(formatTemp(d.tempMinC, m_settings.units, 0)));
+        m_forecastTable->setItem(i, 4, new QTableWidgetItem(QString("%1%").arg(d.precipProbabilityMax)));
+        m_forecastTable->setItem(i, 5, new QTableWidgetItem(formatPrecip(d.precipitationSumMm, m_settings.units)));
+        m_forecastTable->setItem(i, 6, new QTableWidgetItem(formatWindSpeed(d.windSpeedMaxKmh, m_settings.units)));
+    }
+    m_plainForecastText->setPlainText(buildMultiDayPlainSummary(snap, m_settings.units));
+}
+
+void MainWindow::updateAllLocationsTable() {
+    m_allLocTable->setRowCount(m_settings.locations.size());
+    for (int i = 0; i < m_settings.locations.size(); ++i) {
+        const auto& loc = m_settings.locations[i];
+        const auto snap = m_snapshots.value(loc.id);
+
+        QString nameText = loc.displayName();
+        if (i == m_settings.activeLocationIndex) {
+            nameText = "★ " + nameText;
+        }
+        m_allLocTable->setItem(i, 0, new QTableWidgetItem(nameText));
+
+        if (snap.hasData()) {
+            m_allLocTable->setItem(i, 1, new QTableWidgetItem(formatTemp(snap.current.temperatureC, m_settings.units, 0)));
+            m_allLocTable->setItem(i, 2, new QTableWidgetItem(formatTemp(snap.current.apparentTempC, m_settings.units, 0)));
+            m_allLocTable->setItem(i, 3, new QTableWidgetItem(weatherCodeDescription(snap.current.weatherCode)));
+            m_allLocTable->setItem(i, 4, new QTableWidgetItem(QString("%1%").arg(snap.current.humidityPercent)));
+            m_allLocTable->setItem(i, 5, new QTableWidgetItem(formatWind(snap.current.windSpeedKmh, snap.current.windDirectionDeg, m_settings.units)));
+            m_allLocTable->setItem(i, 6, new QTableWidgetItem(snap.alerts.isEmpty() ? "None" : QString("%1 active").arg(snap.alerts.size())));
+            m_allLocTable->setItem(i, 7, new QTableWidgetItem(snap.fetchedAt.toString("h:mm AP")));
+        } else {
+            QString status = snap.errorMessage.isEmpty() ? "Loading..." : "Error";
+            for (int c = 1; c < 8; ++c) {
+                m_allLocTable->setItem(i, c, new QTableWidgetItem(c == 3 ? status : "--"));
+            }
+        }
+    }
+}
+
+void MainWindow::updateAlertsView(const WeatherSnapshot& snap) {
+    if (!snap.location.isUS()) {
+        m_alertsHeaderLabel->setText(
+            QString("Alerts for %1 (NWS warnings cover US locations)").arg(snap.location.displayName()));
+        m_alertsText->setHtml("<p>NOAA National Weather Service alerts are available for United States locations.</p>");
+        return;
+    }
+
+    if (snap.alerts.isEmpty()) {
+        m_alertsHeaderLabel->setText(
+            QString("No Active Weather Alerts for %1").arg(snap.location.displayName()));
+        m_alertsText->setHtml("<p>There are currently no active watches, warnings, or advisories issued by the National Weather Service for this location.</p>");
+        return;
+    }
+
+    m_alertsHeaderLabel->setText(
+        QString("%1 Active Weather Alert(s) for %2").arg(snap.alerts.size()).arg(snap.location.displayName()));
+
+    QString html;
+    for (const auto& a : snap.alerts) {
+        QString badgeColor = "#d97706";
+        if (a.severity.compare("Extreme", Qt::CaseInsensitive) == 0 ||
+            a.severity.compare("Severe", Qt::CaseInsensitive) == 0) {
+            badgeColor = "#b91c1c";
+        }
+        html += QString("<div style='border:1px solid %1; border-radius:6px; padding:10px; margin-bottom:12px;'>")
+                    .arg(badgeColor);
+        html += QString("<h3 style='margin:0 0 6px 0; color:%1;'>%2 [%3]</h3>")
+                    .arg(badgeColor, a.event.toHtmlEscaped(), a.severity.toHtmlEscaped());
+        if (!a.headline.isEmpty()) {
+            html += QString("<p><b>%1</b></p>").arg(a.headline.toHtmlEscaped());
+        }
+        if (a.expires.isValid()) {
+            html += QString("<p><i>Expires: %1</i></p>")
+                        .arg(a.expires.toLocalTime().toString("ddd MMM d, h:mm AP"));
+        }
+        if (!a.description.isEmpty()) {
+            html += QString("<p>%1</p>").arg(a.description.toHtmlEscaped().replace("\n", "<br>"));
+        }
+        if (!a.instruction.isEmpty()) {
+            html += QString("<p><b>Safety Instructions:</b><br>%1</p>")
+                        .arg(a.instruction.toHtmlEscaped().replace("\n", "<br>"));
+        }
+        html += "</div>";
+    }
+    m_alertsText->setHtml(html);
+}
+
+void MainWindow::updateTrayForActive() {
+    if (!m_trayIcon) return;
+
+    QString id = activeLocationId();
+    if (!m_snapshots.contains(id) || !m_snapshots[id].hasData()) {
+        m_trayIcon->setIcon(renderAppIcon(64));
+        m_trayIcon->setToolTip("Fairweather — Loading...");
+        return;
+    }
+
+    const auto& snap = m_snapshots[id];
+    const auto& c = snap.current;
+    WeatherCategory cat = weatherCodeCategory(c.weatherCode);
+    m_trayIcon->setIcon(renderTrayIcon(cat, c.isDay, c.temperatureC, m_settings.units, !snap.alerts.isEmpty()));
+
+    QString tip = QString("%1\n%2 — %3\nFeels like %4 | Humidity %5%\nWind: %6")
+                      .arg(snap.location.displayName(),
+                           formatTemp(c.temperatureC, m_settings.units, 0),
+                           weatherCodeDescription(c.weatherCode),
+                           formatTemp(c.apparentTempC, m_settings.units, 0))
+                      .arg(c.humidityPercent)
+                      .arg(formatWind(c.windSpeedKmh, c.windDirectionDeg, m_settings.units));
+    if (!snap.alerts.isEmpty()) {
+        tip += QString("\n⚠ %1 active weather alert(s)").arg(snap.alerts.size());
+    }
+    m_trayIcon->setToolTip(tip);
+}
+
+void MainWindow::sendDesktopNotification(const QString& title, const QString& body) {
+    if (m_trayIcon && m_trayIcon->supportsMessages()) {
+        m_trayIcon->showMessage(title, body, QSystemTrayIcon::Warning, 8000);
+    } else {
+        QProcess::startDetached("notify-send", {"-a", "Fairweather", "-u", "normal", title, body});
+    }
+}
+
+void MainWindow::onTrayActivated(QSystemTrayIcon::ActivationReason reason) {
+    if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+        if (isVisible()) {
+            hide();
+        } else {
+            showNormal();
+            raise();
+            activateWindow();
+        }
+    }
+}
+
+void MainWindow::onQuitTriggered() {
+    m_forceQuit = true;
+    qApp->quit();
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    if (!m_forceQuit && m_settings.closeToTray && m_trayIcon && m_trayIcon->isVisible()) {
+        hide();
+        event->ignore();
+        return;
+    }
+    event->accept();
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+    QMainWindow::resizeEvent(event);
+    updateRadarPixmapDisplay();
+}
+
+} // namespace fw

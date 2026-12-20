@@ -1,0 +1,8 @@
+build/
+build-*/
+dist/
+*.deb
+.vscode/
+.idea/
+CMakeUserPresets.json
+fairweather-overview.png

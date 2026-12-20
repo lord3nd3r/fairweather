@@ -1,0 +1,83 @@
+#include "settings_dialog.h"
+#include "theme_manager.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QSpinBox>
+#include <QVBoxLayout>
+
+namespace fw {
+
+SettingsDialog::SettingsDialog(const AppSettings& current, QWidget* parent)
+    : QDialog(parent), m_settings(current) {
+    setWindowTitle("Preferences — Fairweather");
+    resize(420, 310);
+
+    auto* mainLayout = new QVBoxLayout(this);
+    auto* form = new QFormLayout();
+
+    m_unitsCombo = new QComboBox();
+    m_unitsCombo->addItem("US (°F, mph, inHg, in)", static_cast<int>(UnitSystem::US));
+    m_unitsCombo->addItem("Metric (°C, km/h, hPa, mm)", static_cast<int>(UnitSystem::Metric));
+    m_unitsCombo->setCurrentIndex(current.units == UnitSystem::Metric ? 1 : 0);
+    form->addRow("Measurement units:", m_unitsCombo);
+
+    m_refreshSpin = new QSpinBox();
+    m_refreshSpin->setRange(1, 240);
+    m_refreshSpin->setSuffix(" minutes");
+    m_refreshSpin->setValue(current.refreshIntervalMinutes);
+    form->addRow("Auto-refresh interval:", m_refreshSpin);
+
+    m_themeCombo = new QComboBox();
+    m_themeCombo->addItem(themeDisplayName(ThemeId::ClearSkyLight), static_cast<int>(ThemeId::ClearSkyLight));
+    m_themeCombo->addItem(themeDisplayName(ThemeId::MidnightSlate), static_cast<int>(ThemeId::MidnightSlate));
+    m_themeCombo->addItem(themeDisplayName(ThemeId::ClassicDesktop), static_cast<int>(ThemeId::ClassicDesktop));
+    for (int i = 0; i < m_themeCombo->count(); ++i) {
+        if (m_themeCombo->itemData(i).toInt() == static_cast<int>(current.theme)) {
+            m_themeCombo->setCurrentIndex(i);
+            break;
+        }
+    }
+    form->addRow("Appearance theme:", m_themeCombo);
+
+    mainLayout->addLayout(form);
+
+    m_notifyCheck = new QCheckBox("Show desktop notifications for US weather alerts");
+    m_notifyCheck->setChecked(current.notificationsEnabled);
+    mainLayout->addWidget(m_notifyCheck);
+
+    m_logCheck = new QCheckBox("Automatically save observations to daily CSV log");
+    m_logCheck->setChecked(current.dailyLoggingEnabled);
+    mainLayout->addWidget(m_logCheck);
+
+    m_closeToTrayCheck = new QCheckBox("Keep running in system tray when window is closed");
+    m_closeToTrayCheck->setChecked(current.closeToTray);
+    mainLayout->addWidget(m_closeToTrayCheck);
+
+    m_startMinimizedCheck = new QCheckBox("Start minimized to system tray");
+    m_startMinimizedCheck->setChecked(current.startMinimized);
+    mainLayout->addWidget(m_startMinimizedCheck);
+
+    mainLayout->addStretch();
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    mainLayout->addWidget(buttons);
+}
+
+AppSettings SettingsDialog::updatedSettings() const {
+    AppSettings s = m_settings;
+    s.units = static_cast<UnitSystem>(m_unitsCombo->currentData().toInt());
+    s.refreshIntervalMinutes = m_refreshSpin->value();
+    s.theme = static_cast<ThemeId>(m_themeCombo->currentData().toInt());
+    s.notificationsEnabled = m_notifyCheck->isChecked();
+    s.dailyLoggingEnabled = m_logCheck->isChecked();
+    s.closeToTray = m_closeToTrayCheck->isChecked();
+    s.startMinimized = m_startMinimizedCheck->isChecked();
+    return s;
+}
+
+} // namespace fw
