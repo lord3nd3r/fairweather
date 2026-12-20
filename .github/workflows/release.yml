@@ -42,7 +42,7 @@ jobs:
           export APPIMAGE_EXTRACT_AND_RUN=1
           ./packaging/appimage/build-appimage.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-artifacts
           path: |
@@ -74,7 +74,7 @@ jobs:
           $env:PATH += ";C:\Program Files (x86)\NSIS"
           ./packaging/windows/build-windows.ps1
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-artifacts
           path: |
@@ -97,7 +97,7 @@ jobs:
       - name: Build & Package macOS DMG
         run: ./packaging/macos/build-macos.sh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-artifacts
           path: Fairweather-*-macos-*.dmg
@@ -167,7 +167,7 @@ jobs:
           docker save "fairweather:$VERSION" | gzip -9 > "docker-dist/fairweather-$VERSION-docker-amd64.tar.gz"
           ls -lh docker-dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: docker-artifacts
           path: docker-dist/fairweather-*-docker-amd64.tar.gz
