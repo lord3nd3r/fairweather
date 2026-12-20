@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="0.2.0"
+VERSION="0.2.1"
 OUT_TAR="$ROOT_DIR/fairweather-${VERSION}-src.tar.gz"
 
 cd "$ROOT_DIR"

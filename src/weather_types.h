@@ -8,7 +8,7 @@
 namespace fw {
 
 constexpr int kMaxFavoriteLocations = 20;
-constexpr const char* kAppVersion = "0.2.0";
+constexpr const char* kAppVersion = "0.2.1";
 
 enum class UnitSystem {
     US,      // Fahrenheit, mph, inHg, inches

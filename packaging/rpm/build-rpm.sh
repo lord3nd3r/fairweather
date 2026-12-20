@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-VERSION="0.2.0"
+VERSION="0.2.1"
 RPM_TOP="$ROOT_DIR/build/rpmbuild"
 
 if ! command -v rpmbuild >/dev/null 2>&1; then

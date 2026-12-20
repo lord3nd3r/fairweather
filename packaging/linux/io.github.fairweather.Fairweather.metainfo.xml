@@ -22,6 +22,11 @@
     <category>Utility</category>
   </categories>
   <releases>
+    <release version="0.2.1" date="2026-12-20">
+      <description>
+        <p>Added a Docker image published to GitHub Container Registry and a Docker image archive on the GitHub Release.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-20">
       <description>
         <p>Added interactive zoomable weather map, NHC/SPC/WPC/NWS storm trackers, hicolor start menu icons, and cross-platform packaging for Linux, macOS, and Windows.</p>
