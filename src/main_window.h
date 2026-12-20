@@ -195,6 +195,7 @@ private:
     // Status bar
     QLabel* m_statusUpdatedLabel = nullptr;
     QLabel* m_statusAttribLabel = nullptr;
+    QLabel* m_statusVersionLabel = nullptr;
 
     // Tray
     QSystemTrayIcon* m_trayIcon = nullptr;

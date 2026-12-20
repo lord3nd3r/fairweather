@@ -1,10 +1,12 @@
 #include "settings_dialog.h"
 #include "theme_manager.h"
+#include "weather_types.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QLabel>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -66,6 +68,14 @@ SettingsDialog::SettingsDialog(const AppSettings& current, QWidget* parent)
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     mainLayout->addWidget(buttons);
+
+    // Subtle version footer so the installed version is easy to find.
+    auto* versionLabel = new QLabel(appNameAndVersion());
+    versionLabel->setObjectName("settingsVersionLabel");
+    versionLabel->setTextFormat(Qt::PlainText);
+    versionLabel->setAlignment(Qt::AlignRight);
+    versionLabel->setStyleSheet("font-size: 11px;");
+    mainLayout->addWidget(versionLabel);
 }
 
 AppSettings SettingsDialog::updatedSettings() const {

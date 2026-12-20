@@ -162,8 +162,15 @@ void MainWindow::setupUi() {
     // Status bar
     m_statusUpdatedLabel = new QLabel("Ready");
     m_statusAttribLabel = new QLabel("Data: Open-Meteo • NOAA/NWS • Zippopotam.us");
+    // Version label, always visible at the far right of the status bar.
+    m_statusVersionLabel = new QLabel(appVersionLabel());
+    m_statusVersionLabel->setObjectName("statusVersionLabel");
+    m_statusVersionLabel->setTextFormat(Qt::PlainText);
+    m_statusVersionLabel->setToolTip(appNameAndVersion());
+    m_statusVersionLabel->setStyleSheet("padding-left: 14px;");
     statusBar()->addWidget(m_statusUpdatedLabel, 1);
     statusBar()->addPermanentWidget(m_statusAttribLabel);
+    statusBar()->addPermanentWidget(m_statusVersionLabel);
 }
 
 void MainWindow::setupOverviewTab() {
@@ -611,7 +618,7 @@ void MainWindow::setupTray() {
     }
 
     m_trayIcon = new QSystemTrayIcon(renderAppIcon(64), this);
-    m_trayIcon->setToolTip("Fairweather — Loading...");
+    m_trayIcon->setToolTip(appNameAndVersion() + " — Loading...");
 
     m_trayMenu = new QMenu(this);
     auto* toggleAct = m_trayMenu->addAction("Show / Hide Fairweather");
@@ -1311,7 +1318,7 @@ void MainWindow::updateTrayForActive() {
     QString id = activeLocationId();
     if (!m_snapshots.contains(id) || !m_snapshots[id].hasData()) {
         m_trayIcon->setIcon(renderAppIcon(64));
-        m_trayIcon->setToolTip("Fairweather — Loading...");
+        m_trayIcon->setToolTip(appNameAndVersion() + " — Loading...");
         return;
     }
 
@@ -1320,8 +1327,9 @@ void MainWindow::updateTrayForActive() {
     WeatherCategory cat = weatherCodeCategory(c.weatherCode);
     m_trayIcon->setIcon(renderTrayIcon(cat, c.isDay, c.temperatureC, m_settings.units, !snap.alerts.isEmpty()));
 
-    QString tip = QString("%1\n%2 — %3\nFeels like %4 | Humidity %5%\nWind: %6")
-                      .arg(snap.location.displayName(),
+    QString tip = QString("%1\n%2\n%3 — %4\nFeels like %5 | Humidity %6%\nWind: %7")
+                      .arg(appNameAndVersion(),
+                           snap.location.displayName(),
                            formatTemp(c.temperatureC, m_settings.units, 0),
                            weatherCodeDescription(c.weatherCode),
                            formatTemp(c.apparentTempC, m_settings.units, 0))

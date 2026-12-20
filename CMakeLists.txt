@@ -87,6 +87,7 @@ else()
     target_compile_options(fairweather_tests PRIVATE -Wall -Wextra)
 endif()
 add_test(NAME fairweather_tests COMMAND fairweather_tests)
+target_compile_definitions(fairweather_tests PRIVATE FAIRWEATHER_PROJECT_VERSION="${PROJECT_VERSION}")
 
 if(UNIX AND NOT APPLE)
     include(GNUInstallDirs)

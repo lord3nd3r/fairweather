@@ -5,6 +5,7 @@
 #include "weather_icons.h"
 #include "weather_logger.h"
 #include "weather_utils.h"
+#include "weather_types.h"
 
 #include <QTemporaryDir>
 #include <QTimeZone>
@@ -16,6 +17,12 @@ class FairweatherTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void testVersionLabels() {
+        QCOMPARE(QString::fromLatin1(fw::kAppVersion), QString(FAIRWEATHER_PROJECT_VERSION));
+        QCOMPARE(fw::appVersionLabel(), QString("v") + QString::fromLatin1(fw::kAppVersion));
+        QCOMPARE(fw::appNameAndVersion(), QString("Fairweather v") + QString::fromLatin1(fw::kAppVersion));
+    }
+
     void testWeatherCodesAndCompass() {
         QCOMPARE(fw::weatherCodeDescription(0), QString("Clear sky"));
         QCOMPARE(fw::weatherCodeDescription(63), QString("Moderate rain"));

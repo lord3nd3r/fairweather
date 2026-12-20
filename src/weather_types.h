@@ -10,6 +10,14 @@ namespace fw {
 
 constexpr int kMaxFavoriteLocations = 20;
 constexpr const char* kAppVersion = "0.2.2";
+
+// Human-readable version strings shown in the GUI (e.g. "v0.2.2", "Fairweather v0.2.2").
+inline QString appVersionLabel() {
+    return QStringLiteral("v") + QLatin1String(kAppVersion);
+}
+inline QString appNameAndVersion() {
+    return QStringLiteral("Fairweather ") + appVersionLabel();
+}
 constexpr qint64 kMaxJsonResponseBytes = 5 * 1024 * 1024;
 constexpr qint64 kMaxTileResponseBytes = 2 * 1024 * 1024;
 constexpr qint64 kMaxMediaResponseBytes = 15 * 1024 * 1024;
