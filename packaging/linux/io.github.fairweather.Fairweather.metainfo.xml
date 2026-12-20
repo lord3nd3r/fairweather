@@ -22,6 +22,11 @@
     <category>Utility</category>
   </categories>
   <releases>
+    <release version="1.0.1" date="2026-12-20">
+      <description>
+        <p>Adds an optional Abuse Me snarky forecast commentary mode, which can be enabled in Preferences and shows sarcastic weather commentary on the Overview tab. Also updates the README screenshots to use generic demo locations.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-20">
       <description>
         <p>1.0.0 release: Help menu and About Fairweather dialog with a release update check, app version shown in the status bar, Preferences, and tray tooltip, signed and attested release files, and all security fixes.</p>
