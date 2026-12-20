@@ -3,6 +3,8 @@
 #include <QStringList>
 #include <QTimeZone>
 #include <QtMath>
+#include <QNetworkReply>
+#include <QRegularExpression>
 #include <cmath>
 
 namespace fw {
@@ -275,6 +277,115 @@ QString makeLocationId(const QString& name, double lat, double lon) {
         .arg(name.toLower().simplified().replace(' ', '_'))
         .arg(lat, 0, 'f', 3)
         .arg(lon, 0, 'f', 3);
+}
+
+
+bool isValidRadarStationCode(const QString& code) {
+    static const QRegularExpression re("^[A-Za-z0-9]{3,5}$");
+    return re.match(code.trimmed()).hasMatch();
+}
+
+QString sanitizeRadarStationCode(const QString& code) {
+    QString trimmed = code.trimmed().toUpper();
+    return isValidRadarStationCode(trimmed) ? trimmed : QString();
+}
+
+bool isAllowedRainViewerHost(const QString& hostUrl) {
+    QUrl url(hostUrl.trimmed());
+    if (!url.isValid() || url.scheme().compare("https", Qt::CaseInsensitive) != 0) {
+        return false;
+    }
+    if (!url.userInfo().isEmpty() || url.hasQuery() || url.hasFragment()) {
+        return false;
+    }
+    if (!url.path().isEmpty() && url.path() != "/") {
+        return false;
+    }
+    if (url.port() != -1 && url.port() != 443) {
+        return false;
+    }
+    QString host = url.host().toLower();
+    return host == "tilecache.rainviewer.com" || host.endsWith(".rainviewer.com");
+}
+
+bool isAllowedRainViewerPath(const QString& path) {
+    if (path.isEmpty() || path.size() > 128) return false;
+    if (path.contains("..") || path.contains("//")) return false;
+    static const QRegularExpression re("^/[A-Za-z0-9/_-]+$");
+    return re.match(path).hasMatch();
+}
+
+bool isAllowedMediaUrl(const QUrl& url) {
+    if (!url.isValid() || url.scheme().compare("https", Qt::CaseInsensitive) != 0) {
+        return false;
+    }
+    if (!url.userInfo().isEmpty()) {
+        return false;
+    }
+    if (url.port() != -1 && url.port() != 443) {
+        return false;
+    }
+    QString host = url.host().toLower();
+    return host == "radar.weather.gov" || host == "cdn.star.nesdis.noaa.gov";
+}
+
+QString csvEscapeField(const QString& field) {
+    QString escaped = field;
+    if (!escaped.isEmpty()) {
+        QChar first = escaped.at(0);
+        bool needsFormulaGuard = (first == '=' || first == '+' || first == '@' ||
+                                  first == '\t' || first == '\r');
+        if (first == '-') {
+            static const QRegularExpression safeNegativeNumber("^-[0-9]+(\\.[0-9]+)?(°[CF])?$");
+            if (!safeNegativeNumber.match(escaped).hasMatch()) {
+                needsFormulaGuard = true;
+            }
+        }
+        if (needsFormulaGuard) {
+            escaped.prepend('\'');
+        }
+    }
+    escaped.replace('"', """");
+    if (escaped.contains(',') || escaped.contains('"') ||
+        escaped.contains('\n') || escaped.contains('\r')) {
+        return '"' + escaped + '"';
+    }
+    return escaped;
+}
+
+void attachResponseSizeGuard(QNetworkReply* reply, qint64 maxBytes) {
+    if (!reply || maxBytes <= 0) return;
+    reply->setProperty("fw_oversized", false);
+
+    QObject::connect(reply, &QNetworkReply::metaDataChanged, reply, [reply, maxBytes]() {
+        bool ok = false;
+        qint64 contentLength = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong(&ok);
+        if (ok && contentLength > maxBytes) {
+            reply->setProperty("fw_oversized", true);
+            reply->abort();
+        }
+    });
+
+    QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
+                     [reply, maxBytes](qint64 bytesReceived, qint64 bytesTotal) {
+                         if (bytesReceived > maxBytes || (bytesTotal > 0 && bytesTotal > maxBytes)) {
+                             reply->setProperty("fw_oversized", true);
+                             reply->abort();
+                         }
+                     });
+}
+
+bool readBoundedReply(QNetworkReply* reply, qint64 maxBytes, QByteArray& outData) {
+    outData.clear();
+    if (!reply || maxBytes <= 0 || reply->property("fw_oversized").toBool()) {
+        return false;
+    }
+    QByteArray chunk = reply->read(maxBytes + 1);
+    if (chunk.size() > maxBytes) {
+        return false;
+    }
+    outData = std::move(chunk);
+    return true;
 }
 
 } // namespace fw

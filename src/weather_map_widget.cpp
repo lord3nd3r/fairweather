@@ -1,5 +1,6 @@
 #include "weather_map_widget.h"
 #include "weather_types.h"
+#include "weather_utils.h"
 
 #include <QDir>
 #include <QFile>
@@ -31,6 +32,10 @@ WeatherMapWidget::WeatherMapWidget(QWidget* parent)
 
     m_diskCacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/tiles";
     QDir().mkpath(m_diskCacheDir);
+#ifdef Q_OS_UNIX
+    QFile::setPermissions(m_diskCacheDir,
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+#endif
 
     // IEM NEXRAD frames from 50 minutes ago up to current live frame
     m_iemFrames = {
@@ -184,6 +189,9 @@ QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& ur
         }
     }
 
+    if (!url.isValid() || url.scheme().compare("https", Qt::CaseInsensitive) != 0) {
+        return QPixmap();
+    }
     if (m_inFlight.contains(cacheKey)) {
         return QPixmap();
     }
@@ -196,13 +204,17 @@ QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& ur
     req.setTransferTimeout(12000);
 
     QNetworkReply* reply = m_nam->get(req);
+    attachResponseSizeGuard(reply, kMaxTileResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, cacheKey, diskCache, diskPath]() {
         reply->deleteLater();
         m_inFlight.remove(cacheKey);
         if (reply->error() != QNetworkReply::NoError) {
             return;
         }
-        QByteArray bytes = reply->readAll();
+        QByteArray bytes;
+        if (!readBoundedReply(reply, kMaxTileResponseBytes, bytes)) {
+            return;
+        }
         QPixmap pm;
         if (pm.loadFromData(bytes)) {
             m_tileCache.insert(cacheKey, new QPixmap(pm));
@@ -210,6 +222,9 @@ QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& ur
                 QDir().mkpath(QFileInfo(diskPath).absolutePath());
                 QFile f(diskPath);
                 if (f.open(QIODevice::WriteOnly)) {
+#ifdef Q_OS_UNIX
+                    f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
                     f.write(bytes);
                 }
             }
@@ -420,7 +435,9 @@ void WeatherMapWidget::paintEvent(QPaintEvent*) {
                 return QUrl(QString("https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/%1/%2/%3/%4.png")
                                 .arg(frame).arg(z).arg(x).arg(y));
             });
-        } else if (m_rainViewer.valid) {
+        } else if (m_rainViewer.valid &&
+                   isAllowedRainViewerHost(m_rainViewer.host) &&
+                   isAllowedRainViewerPath(m_rainViewer.latestRadarPath)) {
             // RainViewer free tiles have a zoom cap (z <= 7)
             int rvZoom = qMin(m_zoom, 7);
             QString host = m_rainViewer.host;

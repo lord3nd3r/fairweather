@@ -190,12 +190,15 @@ void MainWindow::setupOverviewTab() {
 
     auto* heroTextCol = new QVBoxLayout();
     m_heroLocLabel = new QLabel("Loading location...");
+    m_heroLocLabel->setTextFormat(Qt::PlainText);
     m_heroLocLabel->setStyleSheet("font-size: 16px; font-weight: bold;");
     m_heroTempLabel = new QLabel("--°");
     m_heroTempLabel->setStyleSheet("font-size: 42px; font-weight: bold;");
     m_heroCondLabel = new QLabel("Fetching current conditions...");
+    m_heroCondLabel->setTextFormat(Qt::PlainText);
     m_heroCondLabel->setStyleSheet("font-size: 16px;");
     m_heroSubLabel = new QLabel("Feels like -- • High -- / Low --");
+    m_heroSubLabel->setTextFormat(Qt::PlainText);
     m_heroSubLabel->setStyleSheet("font-size: 13px;");
 
     heroTextCol->addWidget(m_heroLocLabel);
@@ -303,6 +306,7 @@ void MainWindow::setupOverviewTab() {
     auto* plainTitle = new QLabel("Today's Outlook");
     plainTitle->setStyleSheet("font-size: 14px; font-weight: bold;");
     m_todayPlainLabel = new QLabel("Waiting for forecast data...");
+    m_todayPlainLabel->setTextFormat(Qt::PlainText);
     m_todayPlainLabel->setWordWrap(true);
     plainLayout->addWidget(plainTitle);
     plainLayout->addWidget(m_todayPlainLabel);
@@ -460,6 +464,7 @@ void MainWindow::setupRadarTab() {
     mapLayout->addLayout(layerRow);
 
     m_trackerStatusLabel = new QLabel("Tracker layers will load when viewed...");
+    m_trackerStatusLabel->setTextFormat(Qt::PlainText);
     m_trackerStatusLabel->setStyleSheet("font-size: 11px;");
     m_trackerStatusLabel->setWordWrap(true);
     mapLayout->addWidget(m_trackerStatusLabel);
@@ -521,6 +526,7 @@ void MainWindow::setupRadarTab() {
     connect(m_radarRefreshBtn, &QPushButton::clicked, this, &MainWindow::onRefreshRadarClicked);
 
     m_radarStatusLabel = new QLabel("Select a radar or satellite layer.");
+    m_radarStatusLabel->setTextFormat(Qt::PlainText);
 
     bar->addWidget(srcLbl);
     bar->addWidget(m_radarSourceCombo);
@@ -558,6 +564,7 @@ void MainWindow::setupAlertsTab() {
     layout->setSpacing(8);
 
     m_alertsHeaderLabel = new QLabel("US Weather Warnings & Advisories (NOAA / National Weather Service)");
+    m_alertsHeaderLabel->setTextFormat(Qt::PlainText);
     m_alertsHeaderLabel->setStyleSheet("font-size: 14px; font-weight: bold;");
     layout->addWidget(m_alertsHeaderLabel);
 
@@ -576,6 +583,7 @@ void MainWindow::setupLogTab() {
 
     auto* bar = new QHBoxLayout();
     m_logPathLabel = new QLabel(QString("Daily log: %1").arg(m_logger.logFilePathForDate()));
+    m_logPathLabel->setTextFormat(Qt::PlainText);
     auto* logNowBtn = new QPushButton("Log Observation Now");
     connect(logNowBtn, &QPushButton::clicked, this, &MainWindow::onLogNowClicked);
     auto* reloadBtn = new QPushButton("Reload");
@@ -670,8 +678,8 @@ void MainWindow::rebuildRadarSources() {
     m_radarSourceCombo->clear();
 
     const Location* loc = activeLocation();
-    if (loc && !loc->radarStation.isEmpty()) {
-        QString st = loc->radarStation.toUpper();
+    QString st = loc ? sanitizeRadarStationCode(loc->radarStation) : QString();
+    if (!st.isEmpty()) {
         m_radarSourceCombo->addItem(
             QString("Local Doppler Radar — %1 (Static)").arg(st),
             QString("https://radar.weather.gov/ridge/standard/%1_0.gif").arg(st));
@@ -990,10 +998,12 @@ void MainWindow::onAlertsReady(const QString& locationId, const QVector<WeatherA
 }
 
 void MainWindow::onRadarStationDiscovered(const QString& locationId, const QString& radarStation) {
+    QString sanitized = sanitizeRadarStationCode(radarStation);
+    if (sanitized.isEmpty()) return;
     bool changed = false;
     for (auto& loc : m_settings.locations) {
-        if (loc.id == locationId && loc.radarStation != radarStation) {
-            loc.radarStation = radarStation;
+        if (loc.id == locationId && loc.radarStation != sanitized) {
+            loc.radarStation = sanitized;
             changed = true;
         }
     }
@@ -1329,7 +1339,7 @@ void MainWindow::sendDesktopNotification(const QString& title, const QString& bo
     }
 #ifdef Q_OS_LINUX
     else {
-        QProcess::startDetached("notify-send", {"-a", "Fairweather", "-u", "normal", title, body});
+        QProcess::startDetached("notify-send", {"-a", "Fairweather", "-u", "normal", "--", title, body});
     }
 #endif
 }

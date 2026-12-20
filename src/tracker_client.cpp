@@ -1,5 +1,6 @@
 #include "tracker_client.h"
 #include "weather_types.h"
+#include "weather_utils.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -16,7 +17,11 @@ void parseCoordinateRing(const QJsonArray& arr, QVector<QPointF>& out) {
     for (const QJsonValue& v : arr) {
         QJsonArray pair = v.toArray();
         if (pair.size() >= 2) {
-            out.append(QPointF(pair[0].toDouble(), pair[1].toDouble()));
+            double lon = pair[0].toDouble();
+            double lat = pair[1].toDouble();
+            if (isValidCoordinates(lat, lon)) {
+                out.append(QPointF(lon, lat));
+            }
         }
     }
 }
@@ -150,10 +155,12 @@ void TrackerClient::fetchHurricaneTracker() {
 
     // 1. NHC CurrentStorms.json
     QNetworkReply* r1 = m_nam->get(makeRequest(QUrl("https://www.nhc.noaa.gov/CurrentStorms.json")));
+    attachResponseSizeGuard(r1, kMaxJsonResponseBytes);
     connect(r1, &QNetworkReply::finished, this, [this, r1, finishOne]() {
         r1->deleteLater();
-        if (r1->error() == QNetworkReply::NoError) {
-            m_storms = parseNhcCurrentStorms(r1->readAll());
+        QByteArray data;
+        if (r1->error() == QNetworkReply::NoError && readBoundedReply(r1, kMaxJsonResponseBytes, data)) {
+            m_storms = parseNhcCurrentStorms(data);
             for (const auto& s : m_storms) {
                 MapOverlayFeature pt;
                 pt.layer = TrackerLayer::Hurricane;
@@ -186,10 +193,12 @@ void TrackerClient::fetchHurricaneTracker() {
         "https://mapservices.weather.noaa.gov/tropical/rest/services/tropical/NHC_tropical_weather/MapServer/3/query"
         "?where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&f=geojson");
     QNetworkReply* r2 = m_nam->get(makeRequest(outlookUrl));
+    attachResponseSizeGuard(r2, kMaxJsonResponseBytes);
     connect(r2, &QNetworkReply::finished, this, [this, r2, finishOne]() {
         r2->deleteLater();
-        if (r2->error() == QNetworkReply::NoError) {
-            auto feats = parseNhcOutlookGeoJson(r2->readAll());
+        QByteArray data;
+        if (r2->error() == QNetworkReply::NoError && readBoundedReply(r2, kMaxJsonResponseBytes, data)) {
+            auto feats = parseNhcOutlookGeoJson(data);
             for (const auto& f : feats) m_hurricaneFeatures.append(f);
         }
         finishOne();
@@ -213,10 +222,12 @@ void TrackerClient::fetchNhcStormLayers(const QString& binNumber, const QString&
                        "?where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&f=geojson")
                    .arg(base + sub.offset));
         QNetworkReply* reply = m_nam->get(makeRequest(u));
+    attachResponseSizeGuard(reply, kMaxJsonResponseBytes);
         connect(reply, &QNetworkReply::finished, this, [this, reply, stormName, sub]() {
             reply->deleteLater();
-            if (reply->error() == QNetworkReply::NoError) {
-                QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+            QByteArray data;
+            if (reply->error() == QNetworkReply::NoError && readBoundedReply(reply, kMaxJsonResponseBytes, data)) {
+                QJsonDocument doc = QJsonDocument::fromJson(data);
                 QJsonArray feats = doc.object().value("features").toArray();
                 for (const QJsonValue& fv : feats) {
                     QJsonObject fo = fv.toObject();
@@ -262,10 +273,12 @@ void TrackerClient::fetchSevereTornadoTracker() {
 
     // 1. SPC Day 1 Categorical Outlook
     QNetworkReply* r1 = m_nam->get(makeRequest(QUrl("https://www.spc.noaa.gov/products/outlook/day1otlk_cat.nolyr.geojson")));
+    attachResponseSizeGuard(r1, kMaxJsonResponseBytes);
     connect(r1, &QNetworkReply::finished, this, [this, r1, finishOne]() {
         r1->deleteLater();
-        if (r1->error() == QNetworkReply::NoError) {
-            auto feats = parseSpcOutlookGeoJson(r1->readAll(), "SPC Day 1 Categorical");
+        QByteArray data;
+        if (r1->error() == QNetworkReply::NoError && readBoundedReply(r1, kMaxJsonResponseBytes, data)) {
+            auto feats = parseSpcOutlookGeoJson(data, "SPC Day 1 Categorical");
             m_spcCount += feats.size();
             for (const auto& f : feats) m_severeFeatures.append(f);
         }
@@ -274,10 +287,12 @@ void TrackerClient::fetchSevereTornadoTracker() {
 
     // 2. SPC Day 1 Tornado Probability Outlook
     QNetworkReply* r2 = m_nam->get(makeRequest(QUrl("https://www.spc.noaa.gov/products/outlook/day1otlk_torn.nolyr.geojson")));
+    attachResponseSizeGuard(r2, kMaxJsonResponseBytes);
     connect(r2, &QNetworkReply::finished, this, [this, r2, finishOne]() {
         r2->deleteLater();
-        if (r2->error() == QNetworkReply::NoError) {
-            auto feats = parseSpcOutlookGeoJson(r2->readAll(), "SPC Day 1 Tornado Prob");
+        QByteArray data;
+        if (r2->error() == QNetworkReply::NoError && readBoundedReply(r2, kMaxJsonResponseBytes, data)) {
+            auto feats = parseSpcOutlookGeoJson(data, "SPC Day 1 Tornado Prob");
             m_spcCount += feats.size();
             for (const auto& f : feats) m_severeFeatures.append(f);
         }
@@ -291,10 +306,12 @@ void TrackerClient::fetchSevereTornadoTracker() {
         "+OR+prod_type+LIKE+%27%25Flash+Flood%25%27+OR+prod_type+LIKE+%27%25Extreme+Wind%25%27"
         "&outFields=prod_type,phenom,sig,wfo,issuance,expiration,url&returnGeometry=true&outSR=4326&f=geojson&resultRecordCount=150");
     QNetworkReply* r3 = m_nam->get(makeRequest(wwaUrl));
+    attachResponseSizeGuard(r3, kMaxJsonResponseBytes);
     connect(r3, &QNetworkReply::finished, this, [this, r3, finishOne]() {
         r3->deleteLater();
-        if (r3->error() == QNetworkReply::NoError) {
-            auto feats = parseWwaGeoJson(r3->readAll(), TrackerLayer::SevereTornado);
+        QByteArray data;
+        if (r3->error() == QNetworkReply::NoError && readBoundedReply(r3, kMaxJsonResponseBytes, data)) {
+            auto feats = parseWwaGeoJson(data, TrackerLayer::SevereTornado);
             m_severeWarnCount += feats.size();
             for (const auto& f : feats) m_severeFeatures.append(f);
         }
@@ -323,10 +340,12 @@ void TrackerClient::fetchIceWinterTracker() {
         "https://mapservices.weather.noaa.gov/vector/rest/services/precip/wpc_prob_winter_precip/MapServer/1/query"
         "?where=1%3D1&outFields=product,outlook,valid_time,issue_time&returnGeometry=true&outSR=4326&f=geojson");
     QNetworkReply* r1 = m_nam->get(makeRequest(snowUrl));
+    attachResponseSizeGuard(r1, kMaxJsonResponseBytes);
     connect(r1, &QNetworkReply::finished, this, [this, r1, finishOne]() {
         r1->deleteLater();
-        if (r1->error() == QNetworkReply::NoError) {
-            auto feats = parseWpcWinterGeoJson(r1->readAll(), "Snow ≥4 in");
+        QByteArray data;
+        if (r1->error() == QNetworkReply::NoError && readBoundedReply(r1, kMaxJsonResponseBytes, data)) {
+            auto feats = parseWpcWinterGeoJson(data, "Snow ≥4 in");
             m_wpcCount += feats.size();
             for (const auto& f : feats) m_winterFeatures.append(f);
         }
@@ -338,10 +357,12 @@ void TrackerClient::fetchIceWinterTracker() {
         "https://mapservices.weather.noaa.gov/vector/rest/services/precip/wpc_prob_winter_precip/MapServer/4/query"
         "?where=1%3D1&outFields=product,outlook,valid_time,issue_time&returnGeometry=true&outSR=4326&f=geojson");
     QNetworkReply* r2 = m_nam->get(makeRequest(iceUrl));
+    attachResponseSizeGuard(r2, kMaxJsonResponseBytes);
     connect(r2, &QNetworkReply::finished, this, [this, r2, finishOne]() {
         r2->deleteLater();
-        if (r2->error() == QNetworkReply::NoError) {
-            auto feats = parseWpcWinterGeoJson(r2->readAll(), "Ice >0.25 in");
+        QByteArray data;
+        if (r2->error() == QNetworkReply::NoError && readBoundedReply(r2, kMaxJsonResponseBytes, data)) {
+            auto feats = parseWpcWinterGeoJson(data, "Ice >0.25 in");
             m_wpcCount += feats.size();
             for (const auto& f : feats) m_winterFeatures.append(f);
         }
@@ -355,10 +376,12 @@ void TrackerClient::fetchIceWinterTracker() {
         "+OR+prod_type+LIKE+%27%25Blizzard%25%27+OR+prod_type+LIKE+%27%25Freezing%25%27"
         "&outFields=prod_type,phenom,sig,wfo,issuance,expiration,url&returnGeometry=true&outSR=4326&f=geojson&resultRecordCount=150");
     QNetworkReply* r3 = m_nam->get(makeRequest(wwaUrl));
+    attachResponseSizeGuard(r3, kMaxJsonResponseBytes);
     connect(r3, &QNetworkReply::finished, this, [this, r3, finishOne]() {
         r3->deleteLater();
-        if (r3->error() == QNetworkReply::NoError) {
-            auto feats = parseWwaGeoJson(r3->readAll(), TrackerLayer::IceWinter);
+        QByteArray data;
+        if (r3->error() == QNetworkReply::NoError && readBoundedReply(r3, kMaxJsonResponseBytes, data)) {
+            auto feats = parseWwaGeoJson(data, TrackerLayer::IceWinter);
             m_winterWarnCount += feats.size();
             for (const auto& f : feats) m_winterFeatures.append(f);
         }
@@ -368,10 +391,13 @@ void TrackerClient::fetchIceWinterTracker() {
 
 void TrackerClient::fetchRainViewerMetadata() {
     QNetworkReply* reply = m_nam->get(makeRequest(QUrl("https://api.rainviewer.com/public/weather-maps.json")));
+    attachResponseSizeGuard(reply, kMaxJsonResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) return;
-        RainViewerInfo info = parseRainViewerJson(reply->readAll());
+        QByteArray data;
+        if (!readBoundedReply(reply, kMaxJsonResponseBytes, data)) return;
+        RainViewerInfo info = parseRainViewerJson(data);
         if (info.valid) {
             emit rainViewerReady(info);
         }
@@ -397,6 +423,7 @@ QVector<HurricaneStorm> TrackerClient::parseNhcCurrentStorms(const QByteArray& j
         if (s.pressureMb == 0) s.pressureMb = o.value("pressure").toInt();
         s.latitude = o.value("latitudeNumeric").toDouble();
         s.longitude = o.value("longitudeNumeric").toDouble();
+        if (!isValidCoordinates(s.latitude, s.longitude)) continue;
         s.movement = QString("%1 at %2 kt")
                          .arg(o.value("movementDir").toString("--"))
                          .arg(o.value("movementSpeed").toVariant().toString());
@@ -576,13 +603,20 @@ RainViewerInfo TrackerClient::parseRainViewerJson(const QByteArray& jsonData) {
     if (!doc.isObject()) return info;
 
     QJsonObject root = doc.object();
-    info.host = root.value("host").toString();
+    QString host = root.value("host").toString().trimmed();
+    while (host.endsWith('/')) host.chop(1);
+    if (!isAllowedRainViewerHost(host)) return info;
+
     QJsonArray past = root.value("radar").toObject().value("past").toArray();
-    if (!info.host.isEmpty() && !past.isEmpty()) {
+    if (!past.isEmpty()) {
         QJsonObject latest = past.last().toObject();
-        info.latestRadarPath = latest.value("path").toString();
+        QString path = latest.value("path").toString().trimmed();
+        if (!isAllowedRainViewerPath(path)) return info;
+
+        info.host = host;
+        info.latestRadarPath = path;
         info.timestamp = latest.value("time").toVariant().toLongLong();
-        info.valid = !info.latestRadarPath.isEmpty();
+        info.valid = true;
     }
     return info;
 }

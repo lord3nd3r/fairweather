@@ -8,19 +8,6 @@
 
 namespace fw {
 
-namespace {
-
-QString csvEscape(const QString& field) {
-    QString escaped = field;
-    escaped.replace('"', "\"\"");
-    if (escaped.contains(',') || escaped.contains('"') || escaped.contains('\n')) {
-        return '"' + escaped + '"';
-    }
-    return escaped;
-}
-
-} // namespace
-
 WeatherLogger::WeatherLogger(const QString& logDir)
     : m_logDir(logDir) {
     if (m_logDir.isEmpty()) {
@@ -36,6 +23,10 @@ bool WeatherLogger::appendObservation(const WeatherSnapshot& snapshot, UnitSyste
     if (!snapshot.hasData()) return false;
 
     QDir().mkpath(m_logDir);
+#ifdef Q_OS_UNIX
+    QFile::setPermissions(m_logDir,
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+#endif
     QString path = logFilePathForDate(QDate::currentDate());
     bool needsHeader = !QFile::exists(path) || QFile(path).size() == 0;
 
@@ -43,6 +34,9 @@ bool WeatherLogger::appendObservation(const WeatherSnapshot& snapshot, UnitSyste
     if (!file.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
         return false;
     }
+#ifdef Q_OS_UNIX
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
 
     QTextStream out(&file);
     if (needsHeader) {
@@ -51,15 +45,15 @@ bool WeatherLogger::appendObservation(const WeatherSnapshot& snapshot, UnitSyste
 
     const auto& c = snapshot.current;
     QString ts = QDateTime::currentDateTime().toString(Qt::ISODate);
-    out << csvEscape(ts) << ','
-        << csvEscape(snapshot.location.displayName()) << ','
-        << csvEscape(weatherCodeDescription(c.weatherCode)) << ','
-        << csvEscape(formatTemp(c.temperatureC, units, 1)) << ','
-        << csvEscape(formatTemp(c.apparentTempC, units, 1)) << ','
+    out << csvEscapeField(ts) << ','
+        << csvEscapeField(snapshot.location.displayName()) << ','
+        << csvEscapeField(weatherCodeDescription(c.weatherCode)) << ','
+        << csvEscapeField(formatTemp(c.temperatureC, units, 1)) << ','
+        << csvEscapeField(formatTemp(c.apparentTempC, units, 1)) << ','
         << c.humidityPercent << ','
-        << csvEscape(formatWind(c.windSpeedKmh, c.windDirectionDeg, units)) << ','
-        << csvEscape(formatPressure(c.pressureHpa, units)) << ','
-        << csvEscape(formatPrecip(c.precipitationMm, units)) << ','
+        << csvEscapeField(formatWind(c.windSpeedKmh, c.windDirectionDeg, units)) << ','
+        << csvEscapeField(formatPressure(c.pressureHpa, units)) << ','
+        << csvEscapeField(formatPrecip(c.precipitationMm, units)) << ','
         << snapshot.alerts.size() << '\n';
 
     return true;

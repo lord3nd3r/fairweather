@@ -8,7 +8,9 @@
 
 #include <QTemporaryDir>
 #include <QTimeZone>
+#include <QFile>
 #include <QtTest>
+#include <limits>
 
 class FairweatherTests : public QObject {
     Q_OBJECT
@@ -245,6 +247,134 @@ private slots:
         auto rv = fw::TrackerClient::parseRainViewerJson(rvJson);
         QVERIFY(rv.valid);
         QCOMPARE(rv.latestRadarPath, QString("/v2/radar/abc"));
+    }
+
+    void testSecurityCoordinateValidation() {
+        fw::Location bad;
+        bad.name = "Nowhere";
+        bad.latitude = 95.0;
+        bad.longitude = 0.0;
+        QVERIFY(!bad.isValid());
+
+        bad.latitude = -91.0;
+        bad.longitude = 10.0;
+        QVERIFY(!bad.isValid());
+
+        bad.latitude = 40.0;
+        bad.longitude = 181.0;
+        QVERIFY(!bad.isValid());
+
+        bad.latitude = std::numeric_limits<double>::quiet_NaN();
+        bad.longitude = -87.65;
+        QVERIFY(!bad.isValid());
+
+        bad.latitude = std::numeric_limits<double>::infinity();
+        bad.longitude = -87.65;
+        QVERIFY(!bad.isValid());
+
+        bad.latitude = 0.0;
+        bad.longitude = 0.0;
+        QVERIFY(!bad.isValid());
+
+        QByteArray badGeo = R"({"results":[{"name":"BadLat","latitude":120.0,"longitude":-87.65},{"name":"Good","latitude":41.85,"longitude":-87.65}]})";
+        auto locs = fw::WeatherClient::parseOpenMeteoGeocoding(badGeo);
+        QCOMPARE(locs.size(), 1);
+        QCOMPARE(locs[0].name, QString("Good"));
+
+        QByteArray badZip = R"({"country":"United States","country abbreviation":"US","post code":"99999","places":[{"place name":"Bad","state":"XX","latitude":"not-a-num","longitude":"-87.65"}]})";
+        QCOMPARE(fw::WeatherClient::parseZippopotam(badZip).size(), 0);
+    }
+
+    void testSecurityRadarStationValidation() {
+        QCOMPARE(fw::sanitizeRadarStationCode("klot"), QString("KLOT"));
+        QCOMPARE(fw::sanitizeRadarStationCode(" TJUA "), QString("TJUA"));
+        QCOMPARE(fw::sanitizeRadarStationCode("../CONUS"), QString());
+        QCOMPARE(fw::sanitizeRadarStationCode("KLOT/../../x"), QString());
+        QCOMPARE(fw::sanitizeRadarStationCode("KLOT?a=1"), QString());
+        QCOMPARE(fw::sanitizeRadarStationCode("A"), QString());
+        QCOMPARE(fw::sanitizeRadarStationCode("TOOLONG"), QString());
+
+        QByteArray badPt = R"({"properties":{"radarStation":"../../evil"}})";
+        QCOMPARE(fw::WeatherClient::parseNwsRadarStation(badPt), QString());
+    }
+
+    void testSecurityRainViewerValidation() {
+        QByteArray httpHost = R"({"host":"http://tilecache.rainviewer.com","radar":{"past":[{"time":1,"path":"/v2/radar/abc"}]}})";
+        QVERIFY(!fw::TrackerClient::parseRainViewerJson(httpHost).valid);
+
+        QByteArray evilHost = R"({"host":"https://evil.example","radar":{"past":[{"time":1,"path":"/v2/radar/abc"}]}})";
+        QVERIFY(!fw::TrackerClient::parseRainViewerJson(evilHost).valid);
+
+        QByteArray userInfoHost = R"({"host":"https://user@tilecache.rainviewer.com","radar":{"past":[{"time":1,"path":"/v2/radar/abc"}]}})";
+        QVERIFY(!fw::TrackerClient::parseRainViewerJson(userInfoHost).valid);
+
+        QByteArray traversalPath = R"({"host":"https://tilecache.rainviewer.com","radar":{"past":[{"time":1,"path":"/v2/../etc/passwd"}]}})";
+        QVERIFY(!fw::TrackerClient::parseRainViewerJson(traversalPath).valid);
+
+        QByteArray queryPath = R"({"host":"https://tilecache.rainviewer.com","radar":{"past":[{"time":1,"path":"/v2/radar/abc?x=1"}]}})";
+        QVERIFY(!fw::TrackerClient::parseRainViewerJson(queryPath).valid);
+
+        QByteArray validRv = R"({"host":"https://tilecache.rainviewer.com/","radar":{"past":[{"time":123,"path":"/v2/radar/123_abc"}]}})";
+        auto parsed = fw::TrackerClient::parseRainViewerJson(validRv);
+        QVERIFY(parsed.valid);
+        QCOMPARE(parsed.host, QString("https://tilecache.rainviewer.com"));
+        QCOMPARE(parsed.latestRadarPath, QString("/v2/radar/123_abc"));
+    }
+
+    void testSecurityMediaUrlValidation() {
+        QVERIFY(fw::isAllowedMediaUrl(QUrl("https://radar.weather.gov/ridge/standard/KLOT_0.gif")));
+        QVERIFY(fw::isAllowedMediaUrl(QUrl("https://cdn.star.nesdis.noaa.gov/GOES19/ABI/CONUS/GEOCOLOR/1250x750.jpg")));
+        QVERIFY(!fw::isAllowedMediaUrl(QUrl("http://radar.weather.gov/ridge/standard/KLOT_0.gif")));
+        QVERIFY(!fw::isAllowedMediaUrl(QUrl("file:///etc/passwd")));
+        QVERIFY(!fw::isAllowedMediaUrl(QUrl("https://evil.example/image.gif")));
+        QVERIFY(!fw::isAllowedMediaUrl(QUrl("https://user@radar.weather.gov/ridge/standard/KLOT_0.gif")));
+    }
+
+    void testSecurityCsvFormulaEscaping() {
+        QCOMPARE(fw::csvEscapeField("=CMD|' /C calc'!A0"), QString("'=CMD|' /C calc'!A0"));
+        QCOMPARE(fw::csvEscapeField("+1+1"), QString("'+1+1"));
+        QCOMPARE(fw::csvEscapeField("@SUM(A1:A2)"), QString("'@SUM(A1:A2)"));
+        QCOMPARE(fw::csvEscapeField("-1+1"), QString("'-1+1"));
+        QCOMPARE(fw::csvEscapeField("-5.0°F"), QString("-5.0°F"));
+        QCOMPARE(fw::csvEscapeField("-12.3°C"), QString("-12.3°C"));
+        QCOMPARE(fw::csvEscapeField("=1,2"), QString("\"'=1,2\""));
+        QCOMPARE(fw::csvEscapeField("line1\rline2"), QString("\"line1\rline2\""));
+    }
+
+    void testSecurityFilePermissionsAndSettingsSanitization() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QString cfgPath = dir.filePath("sub/settings.json");
+        fw::SettingsManager mgr(cfgPath);
+
+        fw::AppSettings s = fw::SettingsManager::defaultSettings();
+        s.locations[0].radarStation = "../BAD";
+        QVERIFY(mgr.save(s));
+
+        fw::AppSettings loaded = mgr.load();
+        QCOMPARE(loaded.locations[0].radarStation, QString());
+
+#ifdef Q_OS_UNIX
+        auto cfgPerms = QFile::permissions(cfgPath);
+        QVERIFY(!(cfgPerms & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup |
+                              QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther)));
+#endif
+
+        fw::WeatherLogger logger(dir.filePath("logs"));
+        fw::WeatherSnapshot snap;
+        snap.location.name = "=EVIL";
+        snap.current.valid = true;
+        snap.current.temperatureC = -5.0;
+        QVERIFY(logger.appendObservation(snap, fw::UnitSystem::Metric));
+        QString csv = logger.readLogForDate();
+        QVERIFY(csv.contains("'=EVIL"));
+        QVERIFY(csv.contains("-5.0°C"));
+
+#ifdef Q_OS_UNIX
+        auto logPerms = QFile::permissions(logger.logFilePathForDate());
+        QVERIFY(!(logPerms & (QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup |
+                              QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther)));
+#endif
     }
 };
 

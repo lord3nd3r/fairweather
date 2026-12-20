@@ -45,6 +45,7 @@ void WeatherClient::searchLocations(const QString& rawQuery) {
     url.setQuery(q);
 
     QNetworkReply* reply = m_nam->get(makeRequest(url));
+    attachResponseSizeGuard(reply, kMaxJsonResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, query, isUsZip]() {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
@@ -55,7 +56,12 @@ void WeatherClient::searchLocations(const QString& rawQuery) {
             emit locationSearchFinished({}, QString("Location search failed: %1").arg(reply->errorString()));
             return;
         }
-        QVector<Location> results = parseOpenMeteoGeocoding(reply->readAll());
+        QByteArray data;
+        if (!readBoundedReply(reply, kMaxJsonResponseBytes, data)) {
+            emit locationSearchFinished({}, "Location search response exceeded size limit.");
+            return;
+        }
+        QVector<Location> results = parseOpenMeteoGeocoding(data);
         if (results.isEmpty() && isUsZip) {
             fetchZippopotamFallback(query);
             return;
@@ -67,18 +73,32 @@ void WeatherClient::searchLocations(const QString& rawQuery) {
 void WeatherClient::fetchZippopotamFallback(const QString& zip) {
     QUrl url(QString("https://api.zippopotam.us/us/%1").arg(zip));
     QNetworkReply* reply = m_nam->get(makeRequest(url));
+    attachResponseSizeGuard(reply, kMaxJsonResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
             emit locationSearchFinished({}, "No matching US ZIP code found.");
             return;
         }
-        QVector<Location> results = parseZippopotam(reply->readAll());
+        QByteArray data;
+        if (!readBoundedReply(reply, kMaxJsonResponseBytes, data)) {
+            emit locationSearchFinished({}, "ZIP lookup response exceeded size limit.");
+            return;
+        }
+        QVector<Location> results = parseZippopotam(data);
         emit locationSearchFinished(results, results.isEmpty() ? "No matching US ZIP code found." : QString());
     });
 }
 
 void WeatherClient::fetchWeather(const Location& location) {
+    if (!location.isValid()) {
+        WeatherSnapshot snap;
+        snap.location = location;
+        snap.fetchedAt = QDateTime::currentDateTime();
+        snap.errorMessage = "Invalid location coordinates.";
+        emit weatherReady(snap);
+        return;
+    }
     QUrl url("https://api.open-meteo.com/v1/forecast");
     QUrlQuery q;
     q.addQueryItem("latitude", QString::number(location.latitude, 'f', 5));
@@ -96,6 +116,7 @@ void WeatherClient::fetchWeather(const Location& location) {
     url.setQuery(q);
 
     QNetworkReply* reply = m_nam->get(makeRequest(url));
+    attachResponseSizeGuard(reply, kMaxJsonResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, location]() {
         reply->deleteLater();
         WeatherSnapshot snap;
@@ -108,7 +129,10 @@ void WeatherClient::fetchWeather(const Location& location) {
             return;
         }
 
-        if (!parseOpenMeteoForecast(reply->readAll(), snap)) {
+        QByteArray data;
+        if (!readBoundedReply(reply, kMaxJsonResponseBytes, data)) {
+            snap.errorMessage = "Weather forecast response exceeded size limit.";
+        } else if (!parseOpenMeteoForecast(data, snap)) {
             snap.errorMessage = "Could not parse weather forecast response.";
         }
         emit weatherReady(snap);
@@ -123,32 +147,43 @@ void WeatherClient::fetchWeather(const Location& location) {
 }
 
 void WeatherClient::fetchNwsAlerts(const Location& location) {
+    if (!location.isValid()) return;
     QUrl url(QString("https://api.weather.gov/alerts/active?point=%1,%2")
                  .arg(location.latitude, 0, 'f', 4)
                  .arg(location.longitude, 0, 'f', 4));
 
     QNetworkReply* reply = m_nam->get(makeRequest(url, true));
+    attachResponseSizeGuard(reply, kMaxJsonResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, locId = location.id]() {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
             emit alertsReady(locId, {}, QString("NWS alerts unavailable: %1").arg(reply->errorString()));
             return;
         }
-        QVector<WeatherAlert> alerts = parseNwsAlerts(reply->readAll());
+        QByteArray data;
+        if (!readBoundedReply(reply, kMaxJsonResponseBytes, data)) {
+            emit alertsReady(locId, {}, "NWS alerts response exceeded size limit.");
+            return;
+        }
+        QVector<WeatherAlert> alerts = parseNwsAlerts(data);
         emit alertsReady(locId, alerts, QString());
     });
 }
 
 void WeatherClient::fetchNwsRadarStation(const Location& location) {
+    if (!location.isValid()) return;
     QUrl url(QString("https://api.weather.gov/points/%1,%2")
                  .arg(location.latitude, 0, 'f', 4)
                  .arg(location.longitude, 0, 'f', 4));
 
     QNetworkReply* reply = m_nam->get(makeRequest(url, true));
+    attachResponseSizeGuard(reply, kMaxJsonResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, locId = location.id]() {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) return;
-        QString station = parseNwsRadarStation(reply->readAll());
+        QByteArray data;
+        if (!readBoundedReply(reply, kMaxJsonResponseBytes, data)) return;
+        QString station = parseNwsRadarStation(data);
         if (!station.isEmpty()) {
             emit radarStationDiscovered(locId, station);
         }
@@ -156,15 +191,25 @@ void WeatherClient::fetchNwsRadarStation(const Location& location) {
 }
 
 void WeatherClient::fetchMediaImage(const QUrl& url, const QString& tag) {
+    if (!isAllowedMediaUrl(url)) {
+        emit mediaImageReady(tag, {}, {}, "Blocked disallowed media URL.");
+        return;
+    }
     QNetworkReply* reply = m_nam->get(makeRequest(url));
+    attachResponseSizeGuard(reply, kMaxMediaResponseBytes);
     connect(reply, &QNetworkReply::finished, this, [this, reply, tag]() {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
             emit mediaImageReady(tag, {}, {}, QString("Image download failed: %1").arg(reply->errorString()));
             return;
         }
+        QByteArray data;
+        if (!readBoundedReply(reply, kMaxMediaResponseBytes, data)) {
+            emit mediaImageReady(tag, {}, {}, "Image download exceeded size limit.");
+            return;
+        }
         QString ct = reply->header(QNetworkRequest::ContentTypeHeader).toString();
-        emit mediaImageReady(tag, reply->readAll(), ct, QString());
+        emit mediaImageReady(tag, data, ct, QString());
     });
 }
 
@@ -217,8 +262,11 @@ QVector<Location> WeatherClient::parseZippopotam(const QByteArray& jsonData) {
         loc.country = country;
         loc.countryCode = countryCode;
         loc.postalCode = postal;
-        loc.latitude = o.value("latitude").toString().toDouble();
-        loc.longitude = o.value("longitude").toString().toDouble();
+        bool latOk = false;
+        bool lonOk = false;
+        loc.latitude = o.value("latitude").toString().toDouble(&latOk);
+        loc.longitude = o.value("longitude").toString().toDouble(&lonOk);
+        if (!latOk || !lonOk) continue;
         loc.id = makeLocationId(loc.name, loc.latitude, loc.longitude);
         if (loc.isValid()) {
             out.append(loc);
@@ -340,7 +388,8 @@ QVector<WeatherAlert> WeatherClient::parseNwsAlerts(const QByteArray& jsonData) 
 QString WeatherClient::parseNwsRadarStation(const QByteArray& jsonData) {
     QJsonDocument doc = QJsonDocument::fromJson(jsonData);
     if (!doc.isObject()) return QString();
-    return doc.object().value("properties").toObject().value("radarStation").toString();
+    return sanitizeRadarStationCode(
+        doc.object().value("properties").toObject().value("radarStation").toString());
 }
 
 } // namespace fw

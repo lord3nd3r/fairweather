@@ -4,11 +4,21 @@
 #include <QDateTime>
 #include <QString>
 #include <QVector>
+#include <cmath>
 
 namespace fw {
 
 constexpr int kMaxFavoriteLocations = 20;
 constexpr const char* kAppVersion = "0.2.1";
+constexpr qint64 kMaxJsonResponseBytes = 5 * 1024 * 1024;
+constexpr qint64 kMaxTileResponseBytes = 2 * 1024 * 1024;
+constexpr qint64 kMaxMediaResponseBytes = 15 * 1024 * 1024;
+
+inline bool isValidCoordinates(double lat, double lon) {
+    return std::isfinite(lat) && std::isfinite(lon) &&
+           lat >= -90.0 && lat <= 90.0 &&
+           lon >= -180.0 && lon <= 180.0;
+}
 
 enum class UnitSystem {
     US,      // Fahrenheit, mph, inHg, inches
@@ -65,7 +75,8 @@ struct Location {
     }
 
     bool isValid() const {
-        return !name.isEmpty() && (latitude != 0.0 || longitude != 0.0);
+        return !name.isEmpty() && isValidCoordinates(latitude, longitude) &&
+               (latitude != 0.0 || longitude != 0.0);
     }
 };
 

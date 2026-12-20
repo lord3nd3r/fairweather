@@ -2,7 +2,11 @@
 
 #include "weather_types.h"
 #include <QDateTime>
+#include <QByteArray>
 #include <QString>
+#include <QUrl>
+
+class QNetworkReply;
 
 namespace fw {
 
@@ -35,5 +39,17 @@ QString buildMultiDayPlainSummary(const WeatherSnapshot& snap, UnitSystem units)
 
 // Helper for location IDs
 QString makeLocationId(const QString& name, double lat, double lon);
+
+// Security & input validation helpers
+bool isValidRadarStationCode(const QString& code);
+QString sanitizeRadarStationCode(const QString& code);
+bool isAllowedRainViewerHost(const QString& hostUrl);
+bool isAllowedRainViewerPath(const QString& path);
+bool isAllowedMediaUrl(const QUrl& url);
+QString csvEscapeField(const QString& field);
+
+// Network reply size guard
+void attachResponseSizeGuard(QNetworkReply* reply, qint64 maxBytes);
+bool readBoundedReply(QNetworkReply* reply, qint64 maxBytes, QByteArray& outData);
 
 } // namespace fw

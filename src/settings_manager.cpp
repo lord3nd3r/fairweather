@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QStandardPaths>
 
 namespace fw {
@@ -77,8 +78,12 @@ AppSettings SettingsManager::load() const {
         return defaultSettings();
     }
 
+    QByteArray raw = file.read(kMaxJsonResponseBytes + 1);
+    if (raw.size() > kMaxJsonResponseBytes) {
+        return defaultSettings();
+    }
     QJsonParseError err;
-    QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &err);
+    QJsonDocument doc = QJsonDocument::fromJson(raw, &err);
     if (err.error != QJsonParseError::NoError || !doc.isObject()) {
         return defaultSettings();
     }
@@ -107,7 +112,7 @@ AppSettings SettingsManager::load() const {
         loc.timezone = lo.value("timezone").toString();
         loc.latitude = lo.value("latitude").toDouble();
         loc.longitude = lo.value("longitude").toDouble();
-        loc.radarStation = lo.value("radarStation").toString();
+        loc.radarStation = sanitizeRadarStationCode(lo.value("radarStation").toString());
         loc.id = lo.value("id").toString();
         if (loc.id.isEmpty()) {
             loc.id = makeLocationId(loc.name, loc.latitude, loc.longitude);
@@ -128,6 +133,10 @@ AppSettings SettingsManager::load() const {
 bool SettingsManager::save(const AppSettings& settings) const {
     QFileInfo fi(m_configPath);
     QDir().mkpath(fi.absolutePath());
+#ifdef Q_OS_UNIX
+    QFile::setPermissions(fi.absolutePath(),
+                          QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+#endif
 
     QJsonObject obj;
     obj["units"] = unitToString(settings.units);
@@ -153,16 +162,22 @@ bool SettingsManager::save(const AppSettings& settings) const {
         lo["timezone"] = loc.timezone;
         lo["latitude"] = loc.latitude;
         lo["longitude"] = loc.longitude;
-        lo["radarStation"] = loc.radarStation;
+        lo["radarStation"] = sanitizeRadarStationCode(loc.radarStation);
         locArr.append(lo);
     }
     obj["locations"] = locArr;
 
-    QFile file(m_configPath);
+    QSaveFile file(m_configPath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         return false;
     }
-    file.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
+    QByteArray payload = QJsonDocument(obj).toJson(QJsonDocument::Indented);
+    if (file.write(payload) != payload.size() || !file.commit()) {
+        return false;
+    }
+#ifdef Q_OS_UNIX
+    QFile::setPermissions(m_configPath, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+#endif
     return true;
 }
 
