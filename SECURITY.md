@@ -1,0 +1,104 @@
+# Security Policy & Review
+
+This document summarizes Fairweather's data handling, automated security scanning, internal security review findings and fixes, known limitations, and how to report vulnerabilities.
+
+> **Disclaimer:** This review was performed by the project maintainer using manual code inspection and automated GitHub Actions security tooling. It is **not** an independent third-party security audit.
+
+---
+
+## Supported Versions
+
+| Version / Branch | Security Updates |
+| --- | --- |
+| `main` (post-`v0.2.1`) | Supported (contains all security fixes below) |
+| `v0.2.1` | Published release tag (immutable; does not yet include the post-tag fixes on `main`) |
+| `v0.2.0` and earlier | Not supported |
+
+---
+
+## Data Handling & Network Privacy
+
+Fairweather has **no user accounts, analytics, or telemetry**, and it does **not** perform automatic IP or device geolocation. Locations are chosen explicitly by the user (defaulting to Chicago on first launch).
+
+### Outbound Network Requests
+
+All outbound requests use HTTPS with `QNetworkRequest::NoLessSafeRedirectPolicy` (HTTPS-to-HTTP downgrades are blocked), explicit timeouts, and bounded response sizes:
+
+- **Open-Meteo** (`geocoding-api.open-meteo.com`, `api.open-meteo.com`): searched city/ZIP queries and selected location coordinates for forecasts.
+- **Zippopotam.us** (`api.zippopotam.us`): fallback lookup for 5-digit US ZIP codes.
+- **NOAA / NWS / NHC / SPC / WPC / NESDIS** (`api.weather.gov`, `www.nhc.noaa.gov`, `www.spc.noaa.gov`, `mapservices.weather.noaa.gov`, `radar.weather.gov`, `cdn.star.nesdis.noaa.gov`): US alerts, radar station discovery, storm trackers, and radar/satellite imagery.
+- **OpenStreetMap** (`tile.openstreetmap.org`): base map tiles.
+- **Iowa Environmental Mesonet** (`mesonet.agron.iastate.edu`): US NEXRAD radar and GOES-East map tiles.
+- **RainViewer** (`api.rainviewer.com`, `*.rainviewer.com`): international radar tiles outside the US.
+
+Each contacted service sees the connecting IP address and requested coordinates/map tiles, as with any standard web request.
+
+### Local Storage
+
+- **Settings & saved locations:** `~/.config/fairweather/settings.json` (written atomically via `QSaveFile`, restricted to owner-only permissions `0600` inside a `0700` directory on Unix).
+- **Daily weather logs:** `~/.local/share/fairweather/logs/YYYY-MM-DD.csv` (enabled by default; restricted to `0600` inside a `0700` directory on Unix).
+- **Map tile cache:** `~/.cache/Fairweather/tiles/` (restricted to `0700` directory / `0600` tile files on Unix).
+
+---
+
+## Automated Security Scanning
+
+Automated security workflows are configured in `.github/workflows/` and `.github/dependabot.yml` with minimal `GITHUB_TOKEN` permissions (`contents: read` by default, elevated only on the specific jobs that upload SARIF or publish releases):
+
+- **CodeQL (C/C++):** `.github/workflows/codeql.yml` runs on every push/PR to `main` and weekly on Mondays using the `security-extended` query suite.
+- **Docker Image Vulnerability Scan (Trivy):** `.github/workflows/security.yml` builds the Docker image on every push/PR to `main` and weekly on Mondays, scans it with `aquasecurity/trivy-action@v0.36.0` for `CRITICAL`, `HIGH`, and `MEDIUM` vulnerabilities, and uploads SARIF results to the [GitHub Security tab](https://github.com/lord3nd3r/fairweather/security).
+- **Dependency Review:** `.github/workflows/security.yml` runs `actions/dependency-review-action@v4` on pull requests targeting `main`.
+- **Dependabot:** `.github/dependabot.yml` checks `github-actions` and `docker` dependencies weekly.
+- **Secret Scanning & Push Protection:** Enabled on the GitHub repository.
+
+### Verified Scan Results (December 20, 2026 — Commit `4766c46`)
+
+| Check | Status | Result | Workflow Run |
+| --- | --- | --- | --- |
+| **CodeQL (C/C++, `security-extended`, 95 rules)** | Passed | **0 alerts** | [Run #50664492163](https://github.com/lord3nd3r/fairweather/actions/runs/50664492163) |
+| **Trivy Docker Image Scan (`ubuntu:24.04` runtime)** | Passed | **0 CRITICAL, 0 HIGH, 0 fixable CVEs**; 175 unfixed upstream Ubuntu 24.04 `MEDIUM` advisories (181 SARIF entries across 62 unique CVEs) | [Run #50664492197](https://github.com/lord3nd3r/fairweather/actions/runs/50664492197) |
+| **CI Build & Unit Tests (Linux, Windows, macOS, Docker)** | Passed | **18 / 18 unit tests passed** (including 6 new security regression test suites) | [Run #50664492177](https://github.com/lord3nd3r/fairweather/actions/runs/50664492177) |
+| **Dependabot Updates (`github-actions`, `docker`)** | Passed | Active; opened 6 dependency update PRs | [Run #50664635796](https://github.com/lord3nd3r/fairweather/actions/runs/50664635796) |
+
+*Note on Trivy Docker scan:* The initial scan on commit `2d37df9` ([Run #50664014561](https://github.com/lord3nd3r/fairweather/actions/runs/50664014561)) flagged 2 fixable `HIGH` vulnerabilities (`CVE-2026-150246` in `login`/`passwd`) and 1 fixable `MEDIUM` vulnerability (`CVE-2026-91094` in `dpkg`) in the base Ubuntu 24.04 layer (`Total: 186 — CRITICAL: 0, HIGH: 2, MEDIUM: 184`). Commit `4766c46` added `apt-get upgrade -y --no-install-recommends` to the Docker runtime stage, eliminating all fixable and `HIGH` vulnerabilities (`Total: 175 — CRITICAL: 0, HIGH: 0, MEDIUM: 175`, all unfixed upstream in Ubuntu 24.04).
+
+---
+
+## Manual Security Review Findings & Fixes
+
+A manual review of Fairweather's C++17/Qt 6 source code, Dockerfile, packaging scripts, and GitHub Actions workflows was conducted on December 20, 2026. All findings below were fixed on `main` (commits `4d73717`, `5d13932`, `2d37df9`, and `4766c46`):
+
+| Severity | Finding | Affected Area | Fix |
+| --- | --- | --- | --- |
+| **Medium** | Unvalidated RainViewer `host` and `path` values from JSON were interpolated directly into tile request URLs | `src/tracker_client.cpp`, `src/weather_map_widget.cpp` | Enforced strict validation requiring HTTPS `*.rainviewer.com` host (no userinfo/query/fragment/path) and safe path matching `^/[A-Za-z0-9/_-]+$` with no `..` or `//`. |
+| **Medium** | NWS `radarStation` code was interpolated into `radar.weather.gov` URLs without character validation (both from API and from `settings.json`) | `src/weather_client.cpp`, `src/main_window.cpp`, `src/settings_manager.cpp` | Added `sanitizeRadarStationCode()` requiring `^[A-Z0-9]{3,5}$` across API parsing, settings load/save, and URL construction; also restricted `fetchMediaImage()` to HTTPS on `radar.weather.gov` and `cdn.star.nesdis.noaa.gov`. |
+| **Medium** | Unbounded `QNetworkReply::readAll()` calls had no response size cap | `src/weather_client.cpp`, `src/tracker_client.cpp`, `src/weather_map_widget.cpp` | Added `attachResponseSizeGuard()` and `readBoundedReply()` aborting transfers and capping reads at 5 MiB (JSON/GeoJSON), 2 MiB (map tiles), and 15 MiB (high-res satellite/radar media). |
+| **Medium** | Docker runtime stage did not run `apt-get upgrade`, leaving 2 fixable `HIGH` CVEs (`CVE-2026-150246`) and 1 fixable `MEDIUM` CVE (`CVE-2026-91094`) from the base image | `Dockerfile` | Added `apt-get upgrade -y --no-install-recommends` before installing runtime packages; verified 0 `CRITICAL`, 0 `HIGH`, and 0 fixable CVEs in Trivy. |
+| **Low** | `Location::isValid()` and coordinate parsers did not check coordinate finiteness or valid latitude/longitude ranges (`[-90, 90]`, `[-180, 180]`) | `src/weather_types.h`, `src/weather_client.cpp`, `src/tracker_client.cpp` | Added `isValidCoordinates()` checks across `Location::isValid()`, Zippopotam parsing (`toDouble(&ok)`), and GeoJSON/NHC coordinate parsing. |
+| **Low** | Local `settings.json`, daily `.csv` logs, and tile cache inherited default umask (`0664`/`0775` on Linux) | `src/settings_manager.cpp`, `src/weather_logger.cpp`, `src/weather_map_widget.cpp` | Switched settings writes to atomic `QSaveFile` and enforced owner-only permissions (`0600` files, `0700` directories) on Unix. |
+| **Low** | Daily CSV logs escaped quotes/commas but did not guard spreadsheet formula prefixes (`=`, `+`, `-`, `@`, `\t`, `\r`) | `src/weather_logger.cpp`, `src/weather_utils.cpp` | Added `csvEscapeField()` neutralizing formula prefixes with a leading `'` (while preserving plain negative temperature values like `-5.0°F`) and quoting `\r`. |
+| **Low** | Linux `notify-send` fallback passed alert title/body without an option delimiter (`--`) | `src/main_window.cpp` | Added `"--"` before `title` and `body` in `QProcess::startDetached("notify-send", ...)`. |
+| **Low** | `QLabel` instances displaying remote/location strings defaulted to `Qt::AutoText` (HTML auto-detection) | `src/main_window.cpp` | Explicitly set `setTextFormat(Qt::PlainText)` on labels rendering location/status text; rich-text views (`m_alertsText`, `m_mapInspectorLabel`) escape all interpolated values with `toHtmlEscaped()`. |
+| **Low** | GitHub Actions `ci.yml` lacked explicit `permissions:` and `release.yml` granted `contents: write` to all build jobs | `.github/workflows/ci.yml`, `.github/workflows/release.yml` | Scoped top-level permissions to `contents: read` and granted `contents: write` only to `publish-release` (and `packages: write` only to `docker`). |
+
+Regression tests covering coordinate validation, radar station sanitization, RainViewer URL validation, media URL allowlisting, CSV formula escaping, and Unix file permissions were added in `tests/test_fairweather.cpp`.
+
+---
+
+## Remaining Limitations
+
+- **Upstream Ubuntu 24.04 container advisories:** The Trivy scan currently reports 175 unfixed upstream `MEDIUM` advisories in Ubuntu 24.04 / Qt 6 base packages (such as XML/network/Perl packages shipped by Ubuntu). None currently have an Ubuntu 24.04 fix; the scheduled weekly Trivy scan and Dependabot track updates as Ubuntu publishes fixes or when upgrading the base image.
+- **Unsigned release artifacts:** GitHub Release binaries (`.deb`, `.rpm`, AppImage, Windows `.exe`/`.zip`, macOS `.dmg`) are accompanied by `SHA256SUMS.txt` but are not currently cryptographically code-signed or notarized.
+- **Build-time third-party tooling:** Release workflows download `linuxdeploy` (`continuous` tag), Homebrew Qt on macOS, and Chocolatey NSIS on Windows without SHA-256 digest pinning.
+- **X11 container isolation:** Running the Docker image on X11 requires mounting the host X11 socket (and optionally `.Xauthority`), which inherits standard X11 client trust boundaries. See [docs/DOCKER.md](docs/DOCKER.md).
+
+---
+
+## Reporting a Vulnerability
+
+If you discover a security vulnerability in Fairweather, please **do not** open a public GitHub issue. Instead:
+
+1. Use GitHub's [Security Advisories](https://github.com/lord3nd3r/fairweather/security/advisories/new) page (if Private Vulnerability Reporting is enabled), or
+2. Email the maintainer directly at `lord3nd3r@gmail.com` with steps to reproduce and affected versions.
+
+Reports will be acknowledged and addressed as promptly as possible.

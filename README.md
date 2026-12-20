@@ -49,3 +49,7 @@ Fairweather (v0.2.1) is a native cross-platform desktop weather application buil
 ## Building from Source
 
 Instructions for compiling Fairweather and building packages for Debian/Ubuntu, Fedora/RHEL/openSUSE, Arch Linux, AppImage, macOS, and Windows are on the [Building from Source](docs/BUILDING.md) page. A Docker image is also available; see [Running Fairweather with Docker](docs/DOCKER.md).
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for data handling details, automated security scan results, review findings, and vulnerability reporting.
