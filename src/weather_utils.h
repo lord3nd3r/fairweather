@@ -52,4 +52,10 @@ QString csvEscapeField(const QString& field);
 void attachResponseSizeGuard(QNetworkReply* reply, qint64 maxBytes);
 bool readBoundedReply(QNetworkReply* reply, qint64 maxBytes, QByteArray& outData);
 
+// Optional "Abuse Me" snarky forecast commentary (original sarcastic weather banter).
+// variantIndex selects among several lines for the current conditions and wraps around,
+// so negative values are fine. Returns plain text.
+QString snarkyCommentary(const CurrentConditions& current, bool hasAlert, int variantIndex = 0);
+int snarkyVariantCount(const CurrentConditions& current, bool hasAlert);
+
 } // namespace fw

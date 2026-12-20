@@ -388,4 +388,158 @@ bool readBoundedReply(QNetworkReply* reply, qint64 maxBytes, QByteArray& outData
     return true;
 }
 
+
+namespace {
+
+enum class SnarkBucket {
+    Alert, Thunderstorm, HeavyRain, Drizzle, Snow, Freezing, Heat, Muggy, Windy,
+    Fog, Gloomy, ClearNight, Pleasant, NoData
+};
+
+SnarkBucket snarkBucketFor(const CurrentConditions& c, bool hasAlert) {
+    if (!c.valid) return SnarkBucket::NoData;
+    if (hasAlert) return SnarkBucket::Alert;
+    const WeatherCategory cat = weatherCodeCategory(c.weatherCode);
+    switch (cat) {
+        case WeatherCategory::Thunderstorm: return SnarkBucket::Thunderstorm;
+        case WeatherCategory::Snow: return SnarkBucket::Snow;
+        case WeatherCategory::FreezingRain: return SnarkBucket::Freezing;
+        case WeatherCategory::Rain:
+        case WeatherCategory::Showers: return SnarkBucket::HeavyRain;
+        case WeatherCategory::Drizzle: return SnarkBucket::Drizzle;
+        default: break;
+    }
+    if (c.temperatureC <= -10.0) return SnarkBucket::Snow;
+    if (c.temperatureC >= 32.0) return SnarkBucket::Heat;
+    if (c.temperatureC >= 24.0 && c.humidityPercent >= 75) return SnarkBucket::Muggy;
+    if (c.windSpeedKmh >= 40.0 || c.windGustsKmh >= 60.0) return SnarkBucket::Windy;
+    if (cat == WeatherCategory::Fog) return SnarkBucket::Fog;
+    if (cat == WeatherCategory::Overcast) return SnarkBucket::Gloomy;
+    if (!c.isDay && (cat == WeatherCategory::Clear || cat == WeatherCategory::PartlyCloudy)) return SnarkBucket::ClearNight;
+    return SnarkBucket::Pleasant;
+}
+
+QStringList snarkLines(SnarkBucket b) {
+    switch (b) {
+        case SnarkBucket::Alert:
+            return {
+                "The weather service issued an alert, which is its polite way of saying \"maybe stay inside, genius.\"",
+                "There's an active weather alert. No, checking it again won't make it nicer. Go read it.",
+                "Somewhere a meteorologist is waving a red flag at you specifically. The Alerts tab has the details.",
+                "Active alert in effect. Your umbrella has filed for early retirement.",
+                "The sky has officially filed a complaint. Read the alert before you argue with it.",
+            };
+        case SnarkBucket::Thunderstorm:
+            return {
+                "Thunderstorms. The sky is doing its best impression of a rock concert you didn't buy tickets for.",
+                "Lightning, thunder, drama. Honestly, the clouds are showing off.",
+                "It's storming. Yes, the dog already knows. Yes, the dog is under the couch.",
+                "Nature is bowling upstairs again. Try not to be the pin.",
+                "Thunderstorms today. Great day to discover you own board games.",
+            };
+        case SnarkBucket::HeavyRain:
+            return {
+                "It's raining hard enough that ducks are filing noise complaints.",
+                "Rain. Lots of it. Your shoes have officially become boats.",
+                "The sky is emptying its pockets all over your plans.",
+                "Heavy rain today. Somewhere, a gutter is having the best day of its life.",
+                "Bring an umbrella, a raincoat, and a backup umbrella. Then bring a towel.",
+            };
+        case SnarkBucket::Drizzle:
+            return {
+                "Drizzle: rain that can't commit. Much like your plans for the weekend.",
+                "It's not raining, it's just aggressively misting at you.",
+                "Drizzle today. Just enough to ruin your hair, not enough to justify an umbrella.",
+                "The sky is spitting. Rude.",
+            };
+        case SnarkBucket::Snow:
+            return {
+                "Snow. Congratulations, you're living inside a snow globe, and someone keeps shaking it.",
+                "It's snowing. Your driveway has already started writing its resignation letter.",
+                "Snow today. Hope you like scraping, shoveling, and questioning your life choices.",
+                "Winter called. It wants its dramatic entrance back.",
+                "Bundle up. The snowflakes are cute; the wind chill is not.",
+            };
+        case SnarkBucket::Freezing:
+            return {
+                "Freezing rain: all the misery of rain, plus a complimentary ice rink on every surface.",
+                "It's icy out there. Sidewalks have become slip-and-slides nobody asked for.",
+                "Freezing conditions. Walk like a penguin and pretend it's a lifestyle choice.",
+                "Ice everywhere. Your car is currently a popsicle with delusions of transportation.",
+            };
+        case SnarkBucket::Heat:
+            return {
+                "It's scorching. The sun has clearly decided this is personal.",
+                "Hot enough to fry an egg on the sidewalk, and the sidewalk knows it.",
+                "Scorching heat today. Your air conditioner deserves a raise.",
+                "The forecast is basically \"surface of a frying pan.\" Hydrate, hero.",
+                "It's so hot the shade is sweating.",
+            };
+        case SnarkBucket::Muggy:
+            return {
+                "Warm and muggy. The air isn't air anymore, it's soup.",
+                "Humidity this high should come with a swimming instructor.",
+                "It's muggy. You stepped outside and immediately became a damp towel.",
+                "The atmosphere is 90% water and 10% regret. Enjoy your sauna.",
+            };
+        case SnarkBucket::Windy:
+            return {
+                "It's windy. Your hair had plans today. The wind had other plans.",
+                "Hold onto your hat, your papers, and your dignity.",
+                "Windy conditions. Somewhere a trampoline is touring the neighborhood.",
+                "The wind is out here rearranging everyone's patio furniture for free.",
+                "Breezy? No. This is the atmosphere doing cardio.",
+            };
+        case SnarkBucket::Fog:
+            return {
+                "Foggy. Visibility is roughly \"the end of your own nose.\"",
+                "The fog rolled in and took the scenery with it.",
+                "It's foggy out. Somewhere a horror movie director is thrilled.",
+                "Fog today. Drive slowly, the road is playing hide-and-seek.",
+            };
+        case SnarkBucket::Gloomy:
+            return {
+                "Overcast and gloomy. The sky put on its gray sweatpants and gave up.",
+                "Clouds everywhere, sun nowhere. Classic.",
+                "Gray skies today, matching the mood of everyone who wanted sunshine.",
+                "The sun called in sick. The clouds are covering its shift.",
+            };
+        case SnarkBucket::ClearNight:
+            return {
+                "Clear night. The stars are out, showing off as usual.",
+                "Clear skies tonight. Perfect for stargazing, or pretending you'll finally go to bed early.",
+                "A clear night. Even the moon is judging your sleep schedule.",
+                "Nice clear night. Go outside, look up, and remember you're tiny.",
+            };
+        case SnarkBucket::Pleasant:
+            return {
+                "Pleasant weather. Enjoy it, because it won't last and you know it.",
+                "Nice out. Go outside before the weather changes its mind.",
+                "Clear and mild. Even I can't find anything to complain about. Annoying.",
+                "Beautiful day. Yes, really. Don't get used to it.",
+                "The weather is behaving itself today. Suspicious, but enjoy it.",
+            };
+        case SnarkBucket::NoData:
+            return {
+                "No weather data yet. Even the forecast is ignoring you.",
+                "Still waiting on the weather. Patience, drama queen.",
+            };
+    }
+    return {};
+}
+
+} // namespace
+
+int snarkyVariantCount(const CurrentConditions& current, bool hasAlert) {
+    return snarkLines(snarkBucketFor(current, hasAlert)).size();
+}
+
+QString snarkyCommentary(const CurrentConditions& current, bool hasAlert, int variantIndex) {
+    const QStringList lines = snarkLines(snarkBucketFor(current, hasAlert));
+    if (lines.isEmpty()) return QString();
+    const int n = lines.size();
+    const int idx = ((variantIndex % n) + n) % n;
+    return lines.at(idx);
+}
+
 } // namespace fw

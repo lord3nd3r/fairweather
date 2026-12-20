@@ -62,6 +62,11 @@ SettingsDialog::SettingsDialog(const AppSettings& current, QWidget* parent)
     m_startMinimizedCheck->setChecked(current.startMinimized);
     mainLayout->addWidget(m_startMinimizedCheck);
 
+    m_snarkyCheck = new QCheckBox("Abuse Me (snarky forecast commentary)");
+    m_snarkyCheck->setToolTip("Show sarcastic commentary about the current weather on the Overview tab");
+    m_snarkyCheck->setChecked(current.snarkyMode);
+    mainLayout->addWidget(m_snarkyCheck);
+
     mainLayout->addStretch();
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -87,6 +92,7 @@ AppSettings SettingsDialog::updatedSettings() const {
     s.dailyLoggingEnabled = m_logCheck->isChecked();
     s.closeToTray = m_closeToTrayCheck->isChecked();
     s.startMinimized = m_startMinimizedCheck->isChecked();
+    s.snarkyMode = m_snarkyCheck->isChecked();
     return s;
 }
 

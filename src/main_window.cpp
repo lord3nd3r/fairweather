@@ -347,6 +347,35 @@ void MainWindow::setupOverviewTab() {
     plainLayout->addWidget(m_todayPlainLabel);
     layout->addWidget(plainCard);
 
+    // Optional "Abuse Me" snarky commentary card (hidden unless enabled in Preferences).
+    m_snarkyCard = new QFrame();
+    m_snarkyCard->setObjectName("card");
+    auto* snarkyLayout = new QHBoxLayout(m_snarkyCard);
+    snarkyLayout->setContentsMargins(14, 10, 14, 10);
+    snarkyLayout->setSpacing(12);
+    auto* snarkyTextLayout = new QVBoxLayout();
+    snarkyTextLayout->setSpacing(2);
+    auto* snarkyTitle = new QLabel("Abuse Me");
+    snarkyTitle->setStyleSheet("font-size: 14px; font-weight: bold;");
+    m_snarkyLabel = new QLabel();
+    m_snarkyLabel->setObjectName("snarkyCommentaryLabel");
+    m_snarkyLabel->setTextFormat(Qt::PlainText);
+    m_snarkyLabel->setWordWrap(true);
+    m_snarkyLabel->setStyleSheet("font-style: italic;");
+    snarkyTextLayout->addWidget(snarkyTitle);
+    snarkyTextLayout->addWidget(m_snarkyLabel);
+    snarkyLayout->addLayout(snarkyTextLayout, 1);
+    m_snarkyBtn = new QPushButton("Abuse Me");
+    m_snarkyBtn->setObjectName("snarkyAbuseButton");
+    m_snarkyBtn->setToolTip("Serve up another roast for the current weather");
+    connect(m_snarkyBtn, &QPushButton::clicked, this, [this]() {
+        ++m_snarkyVariant;
+        updateSnarkyCommentary();
+    });
+    snarkyLayout->addWidget(m_snarkyBtn, 0, Qt::AlignVCenter);
+    m_snarkyCard->setVisible(m_settings.snarkyMode);
+    layout->addWidget(m_snarkyCard);
+
     layout->addStretch();
     scroll->setWidget(page);
     m_tabs->addTab(scroll, "Overview");
@@ -880,6 +909,7 @@ void MainWindow::onPreferencesClicked() {
         applyTheme();
         restartAutoRefreshTimer();
         updateActiveViews();
+        updateSnarkyCommentary();
         updateAllLocationsTable();
     }
 }
@@ -1126,6 +1156,15 @@ void MainWindow::updateRadarPixmapDisplay() {
         m_radarStaticPixmap.scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 }
 
+void MainWindow::updateSnarkyCommentary() {
+    if (!m_snarkyCard || !m_snarkyLabel) return;
+    m_snarkyCard->setVisible(m_settings.snarkyMode);
+    if (!m_settings.snarkyMode) return;
+
+    const WeatherSnapshot snap = m_snapshots.value(activeLocationId());
+    m_snarkyLabel->setText(snarkyCommentary(snap.current, !snap.alerts.isEmpty(), m_snarkyVariant));
+}
+
 void MainWindow::updateActiveViews() {
     QString id = activeLocationId();
     WeatherSnapshot snap = m_snapshots.value(id);
@@ -1153,6 +1192,8 @@ void MainWindow::updateActiveViews() {
     updateForecastView(snap);
     updateAlertsView(snap);
     updateTrayForActive();
+
+    updateSnarkyCommentary();
 }
 
 void MainWindow::updateOverviewView(const WeatherSnapshot& snap) {

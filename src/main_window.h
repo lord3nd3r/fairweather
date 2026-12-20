@@ -84,6 +84,7 @@ private:
     void setupTray();
 
     void applyTheme();
+    void updateSnarkyCommentary();
     void rebuildLocationSelectors();
     void rebuildRadarSources();
     void restartAutoRefreshTimer();
@@ -150,6 +151,10 @@ private:
     QWidget* m_hourlyContainer = nullptr;
     QHBoxLayout* m_hourlyLayout = nullptr;
     QLabel* m_todayPlainLabel = nullptr;
+    QFrame* m_snarkyCard = nullptr;
+    QLabel* m_snarkyLabel = nullptr;
+    QPushButton* m_snarkyBtn = nullptr;
+    int m_snarkyVariant = 0;
 
     // Forecast tab widgets
     QTableWidget* m_forecastTable = nullptr;

@@ -25,6 +25,7 @@ private:
     QCheckBox* m_logCheck = nullptr;
     QCheckBox* m_closeToTrayCheck = nullptr;
     QCheckBox* m_startMinimizedCheck = nullptr;
+    QCheckBox* m_snarkyCheck = nullptr;
 };
 
 } // namespace fw

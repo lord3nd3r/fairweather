@@ -11,6 +11,7 @@
 #include <QTemporaryDir>
 #include <QTimeZone>
 #include <QFile>
+#include <QSet>
 #include <QtTest>
 #include <limits>
 
@@ -101,6 +102,86 @@ private slots:
         QVERIFY(!fw::parseLatestReleaseJson("[]").valid);
         QVERIFY(!fw::parseLatestReleaseJson("{\"message\":\"Not Found\"}").valid);
         QVERIFY(!fw::parseLatestReleaseJson("{\"tag_name\":\"<b>v9</b>\"}").valid);
+    }
+
+    void testSnarkyModeSettings() {
+        QVERIFY(!fw::AppSettings().snarkyMode);
+        QVERIFY(!fw::SettingsManager::defaultSettings().snarkyMode);
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        fw::SettingsManager mgr(dir.filePath("settings.json"));
+        QVERIFY(!mgr.load().snarkyMode); // missing file -> defaults
+
+        fw::AppSettings s = fw::SettingsManager::defaultSettings();
+        s.snarkyMode = true;
+        QVERIFY(mgr.save(s));
+        QVERIFY(mgr.load().snarkyMode);
+
+        QFile f(dir.filePath("settings.json"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY(f.readAll().contains("\"snarkyMode\""));
+        f.close();
+
+        s.snarkyMode = false;
+        QVERIFY(mgr.save(s));
+        QVERIFY(!mgr.load().snarkyMode);
+
+        // Older settings files without the key keep the feature off.
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("{\"locations\":[{\"name\":\"Seattle\",\"latitude\":47.6,\"longitude\":-122.3}]}");
+        f.close();
+        QVERIFY(!mgr.load().snarkyMode);
+    }
+
+    void testSnarkyCommentary() {
+        auto make = [](int code, double tempC, double wind, int humidity, bool day) {
+            fw::CurrentConditions c;
+            c.valid = true;
+            c.weatherCode = code;
+            c.temperatureC = tempC;
+            c.windSpeedKmh = wind;
+            c.humidityPercent = humidity;
+            c.isDay = day;
+            return c;
+        };
+        struct Case { const char* name; fw::CurrentConditions c; bool alert; };
+        const QVector<Case> cases = {
+            {"alert", make(0, 20, 5, 50, true), true},
+            {"thunder", make(95, 22, 10, 60, true), false},
+            {"rain", make(63, 15, 10, 80, true), false},
+            {"drizzle", make(51, 15, 5, 80, true), false},
+            {"snow", make(73, -3, 10, 80, true), false},
+            {"freezing", make(66, -1, 10, 80, true), false},
+            {"heat", make(0, 36, 5, 30, true), false},
+            {"muggy", make(2, 27, 5, 85, true), false},
+            {"windy", make(2, 15, 50, 50, true), false},
+            {"fog", make(45, 10, 5, 95, true), false},
+            {"overcast", make(3, 12, 5, 60, true), false},
+            {"clear night", make(0, 12, 5, 50, false), false},
+            {"pleasant", make(0, 22, 5, 50, true), false},
+        };
+        QSet<QString> firstLines;
+        for (const Case& tc : cases) {
+            const int n = fw::snarkyVariantCount(tc.c, tc.alert);
+            QVERIFY2(n >= 2, tc.name);
+            QSet<QString> seen;
+            for (int i = 0; i < n; ++i) {
+                const QString line = fw::snarkyCommentary(tc.c, tc.alert, i);
+                QVERIFY2(!line.trimmed().isEmpty(), tc.name);
+                QVERIFY2(!line.contains('<'), tc.name);
+                seen.insert(line);
+            }
+            QVERIFY2(seen.size() == n, tc.name); // variants within a scenario are distinct
+            // cycling wraps around, including negative indices
+            QCOMPARE(fw::snarkyCommentary(tc.c, tc.alert, n), fw::snarkyCommentary(tc.c, tc.alert, 0));
+            QCOMPARE(fw::snarkyCommentary(tc.c, tc.alert, -1), fw::snarkyCommentary(tc.c, tc.alert, n - 1));
+            firstLines.insert(fw::snarkyCommentary(tc.c, tc.alert, 0));
+        }
+        QCOMPARE(firstLines.size(), cases.size()); // different scenarios get different commentary
+
+        fw::CurrentConditions none;
+        QVERIFY(!fw::snarkyCommentary(none, false).isEmpty());
     }
 
     void testWeatherCodesAndCompass() {

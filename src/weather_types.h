@@ -186,6 +186,7 @@ struct AppSettings {
     bool dailyLoggingEnabled = true;
     bool closeToTray = true;
     bool startMinimized = false;
+    bool snarkyMode = false; // optional "Abuse Me" snarky forecast commentary
 };
 
 } // namespace fw
