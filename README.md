@@ -35,6 +35,8 @@ Fairweather (v1.0.1) is a native cross-platform desktop weather application buil
 - **US Weather Warnings & Advisories**: Active NWS alerts (`api.weather.gov`) with alert banner, details tab, and desktop notifications.
 - **Sun & Moon Astronomy**: Sunrise, sunset, daylight length, and calculated moon phase with rendered lunar disc.
 - **Daily Weather Logs**: Automatically saves observations to daily CSV files.
+- **Optional "Abuse Me" Commentary Mode**: Off by default in Preferences; when enabled, adds a weather-aware snarky commentary card on the Overview tab with a button to cycle quips.
+- **Help & Update Checker**: Built-in About dialog with version info, GitHub links, and on-demand latest-release update checks via the GitHub Releases API.
 - **Desktop Application Icons**: Original icons for Linux (hicolor PNG 16–512 + scalable SVG), Windows (`.ico`), and macOS (`.icns`).
 
 ## Public Data Sources
