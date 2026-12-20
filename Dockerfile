@@ -6,7 +6,7 @@
 # Run:    see docs/DOCKER.md
 
 # ---------- Build stage ----------
-FROM ubuntu:24.04 AS build
+FROM ubuntu:26.04 AS build
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -28,7 +28,7 @@ RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --install build --prefix /out/usr
 
 # ---------- Runtime stage ----------
-FROM ubuntu:24.04
+FROM ubuntu:26.04
 
 LABEL org.opencontainers.image.title="Fairweather" \
       org.opencontainers.image.description="Native cross-platform desktop weather application built with C++17 and Qt 6" \
