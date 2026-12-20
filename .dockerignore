@@ -1,0 +1,17 @@
+.git
+.github
+build
+build-*
+dist
+*.deb
+*.rpm
+*.AppImage
+*.dmg
+*.zip
+*.exe
+*-src.tar.gz
+*-docker-*.tar.gz
+docs/screenshots
+.vscode
+.idea
+CMakeUserPresets.json

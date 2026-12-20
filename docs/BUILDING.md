@@ -72,7 +72,15 @@ Install Visual Studio (C++ workload), CMake, Ninja, Qt 6 (with `windeployqt` on 
 
 This compiles `fairweather.exe` (with `data/fairweather.ico` embedded), runs tests, bundles Qt runtime DLLs via `windeployqt`, creates `Fairweather-0.2.0-windows-x64-portable.zip`, and (if NSIS is installed) builds `Fairweather-0.2.0-windows-x64-setup.exe`.
 
+### Docker
+
+Build the container image and run it on an X11 or Wayland desktop as described on the [Running Fairweather with Docker](DOCKER.md) page:
+
+```bash
+docker build -t fairweather:local .
+```
+
 ### Automated GitHub Actions Releases
 
-- `.github/workflows/ci.yml` builds and runs `ctest` on Linux, Windows, and macOS on pushes and pull requests.
-- `.github/workflows/release.yml` builds release artifacts for Linux (`.deb`, `.rpm`, `.AppImage`, source `.tar.gz`), Windows (portable `.zip` & NSIS installer `.exe`), and macOS (`.dmg`), generates `SHA256SUMS.txt`, and attaches them to a GitHub Release when a version tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`) is pushed.
+- `.github/workflows/ci.yml` builds and runs `ctest` on Linux, Windows, and macOS, and builds the Docker image, on pushes and pull requests.
+- `.github/workflows/release.yml` builds release artifacts for Linux (`.deb`, `.rpm`, `.AppImage`, source `.tar.gz`), Windows (portable `.zip` & NSIS installer `.exe`), and macOS (`.dmg`), builds and publishes the Docker image to `ghcr.io/lord3nd3r/fairweather` and saves it as a `.tar.gz` image archive, generates `SHA256SUMS.txt`, and attaches them to a GitHub Release when a version tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`) is pushed.
