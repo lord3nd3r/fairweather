@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2c8df2"/>
+      <stop offset="100%" stop-color="#144a9c"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="40%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#fff080"/>
+      <stop offset="70%" stop-color="#ffbd24"/>
+      <stop offset="100%" stop-color="#f0820c"/>
+    </radialGradient>
+    <linearGradient id="cloud" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#d0e0f2"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#sky)"/>
+  <g stroke="#ffc82c" stroke-width="4.5" stroke-linecap="round">
+    <line x1="46" y1="18" x2="46" y2="25"/>
+    <line x1="20" y1="44" x2="27" y2="44"/>
+    <line x1="27" y1="25" x2="32" y2="30"/>
+    <line x1="65" y1="25" x2="60" y2="30"/>
+    <line x1="27" y1="63" x2="32" y2="58"/>
+  </g>
+  <circle cx="46" cy="44" r="16" fill="url(#sun)"/>
+  <path d="M36 96 H93 A16 16 0 0 0 95 64.5 A22 22 0 0 0 54 55 A18 18 0 0 0 34 70 A14 14 0 0 0 36 96 Z"
+        fill="url(#cloud)" stroke="#b8cde4" stroke-width="2"/>
+</svg>

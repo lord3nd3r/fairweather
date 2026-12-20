@@ -6,6 +6,6 @@ Comment=Native Linux desktop weather app with forecasts, radar, satellite, alert
 Exec=fairweather
 Icon=fairweather
 Terminal=false
-Categories=Utility;Network;Weather;
+Categories=Utility;
 Keywords=weather;forecast;radar;satellite;alerts;temperature;
 StartupNotify=true

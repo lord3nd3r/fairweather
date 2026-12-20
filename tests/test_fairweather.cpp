@@ -1,4 +1,6 @@
+#include "map_types.h"
 #include "settings_manager.h"
+#include "tracker_client.h"
 #include "weather_client.h"
 #include "weather_icons.h"
 #include "weather_logger.h"
@@ -198,6 +200,51 @@ private slots:
         QPixmap moon = fw::renderMoonPixmap(0.5, 48);
         QVERIFY(!moon.isNull());
         QCOMPARE(moon.size(), QSize(48, 48));
+    }
+    void testWebMercatorAndHitTesting() {
+        double x = fw::lonToTileX(-87.65, 5);
+        double y = fw::latToTileY(41.85, 5);
+        QVERIFY(qAbs(fw::tileXToLon(x, 5) - (-87.65)) < 1e-6);
+        QVERIFY(qAbs(fw::tileYToLat(y, 5) - 41.85) < 1e-6);
+
+        fw::MapOverlayFeature f;
+        fw::MapPolygon poly;
+        poly.outer = {QPointF(-90, 40), QPointF(-85, 40), QPointF(-85, 43), QPointF(-90, 43)};
+        f.polygons.append(poly);
+        QVERIFY(fw::pointInFeature(QPointF(-87.65, 41.85), f));
+        QVERIFY(!fw::pointInFeature(QPointF(-95.0, 41.85), f));
+    }
+
+    void testTrackerParsers() {
+        QByteArray emptyNhc = R"({"activeStorms":[]})";
+        QCOMPARE(fw::TrackerClient::parseNhcCurrentStorms(emptyNhc).size(), 0);
+
+        QByteArray activeNhc = R"({"activeStorms":[{"id":"al012026","binNumber":"AT1","name":"Alpha","classification":"HU","intensity":"90","pressure":"972","latitudeNumeric":25.4,"longitudeNumeric":-79.8,"movementDir":"WNW","movementSpeed":12,"lastUpdate":"2026-09-10T15:00Z"}]})";
+        auto storms = fw::TrackerClient::parseNhcCurrentStorms(activeNhc);
+        QCOMPARE(storms.size(), 1);
+        QCOMPARE(storms[0].name, QString("Alpha"));
+        QCOMPARE(storms[0].intensityKt, 90);
+        QCOMPARE(storms[0].binNumber, QString("AT1"));
+
+        QByteArray spcJson = R"({"type":"FeatureCollection","features":[{"type":"Feature","properties":{"LABEL":"SLGT","LABEL2":"Slight Risk","fill":"#F6F67F","stroke":"#E6C200","VALID_ISO":"2026-12-20T13:00Z","EXPIRE_ISO":"2026-12-21T12:00Z"},"geometry":{"type":"Polygon","coordinates":[[[-95,35],[-90,35],[-90,38],[-95,38],[-95,35]]]}}]})";
+        auto spc = fw::TrackerClient::parseSpcOutlookGeoJson(spcJson, "SPC Day 1 Categorical");
+        QCOMPARE(spc.size(), 1);
+        QVERIFY(spc[0].title.contains("Slight Risk"));
+
+        QByteArray wwaJson = R"({"type":"FeatureCollection","features":[{"type":"Feature","properties":{"prod_type":"Ice Storm Warning","wfo":"KLOT","issuance":"2026-12-20T12:00Z","expiration":"2026-12-21T00:00Z"},"geometry":{"type":"Polygon","coordinates":[[[-89,41],[-87,41],[-87,42],[-89,42],[-89,41]]]}}]})";
+        auto wwa = fw::TrackerClient::parseWwaGeoJson(wwaJson, fw::TrackerLayer::IceWinter);
+        QCOMPARE(wwa.size(), 1);
+        QCOMPARE(wwa[0].title, QString("Ice Storm Warning"));
+
+        QByteArray wpcJson = R"JSON({"type":"FeatureCollection","features":[{"type":"Feature","properties":{"product":"Day 1 snow >=4in","outlook":"Moderate (40-69%)","valid_time":"12Z-12Z"},"geometry":{"type":"Polygon","coordinates":[[[-110,44],[-105,44],[-105,47],[-110,47],[-110,44]]]}}]})JSON";
+        auto wpc = fw::TrackerClient::parseWpcWinterGeoJson(wpcJson, "Snow ≥4 in");
+        QCOMPARE(wpc.size(), 1);
+        QVERIFY(wpc[0].title.contains("Moderate"));
+
+        QByteArray rvJson = R"({"host":"https://tilecache.rainviewer.com","radar":{"past":[{"time":1797774600,"path":"/v2/radar/abc"}]}})";
+        auto rv = fw::TrackerClient::parseRainViewerJson(rvJson);
+        QVERIFY(rv.valid);
+        QCOMPARE(rv.latestRadarPath, QString("/v2/radar/abc"));
     }
 };
 

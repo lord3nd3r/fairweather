@@ -1,7 +1,9 @@
 #pragma once
 
 #include "settings_manager.h"
+#include "tracker_client.h"
 #include "weather_client.h"
+#include "weather_map_widget.h"
 #include "weather_logger.h"
 #include "weather_types.h"
 
@@ -12,6 +14,7 @@
 #include <QSet>
 #include <QSystemTrayIcon>
 
+class QCheckBox;
 class QCloseEvent;
 class QComboBox;
 class QFrame;
@@ -36,6 +39,8 @@ public:
     ~MainWindow() override;
 
     bool shouldStartMinimized() const { return m_settings.startMinimized; }
+    void selectTab(int index);
+    void showUsMapOverview();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -52,6 +57,8 @@ private slots:
     void onTabChanged(int index);
     void onRadarSourceChanged(int index);
     void onRefreshRadarClicked();
+    void onRefreshMapTrackersClicked();
+    void onMapFeatureClicked(const fw::MapOverlayFeature& feature);
     void onLogNowClicked();
     void onReloadLogClicked();
     void onOpenLogsFolderClicked();
@@ -93,6 +100,7 @@ private:
     SettingsManager m_settingsMgr;
     WeatherLogger m_logger;
     WeatherClient* m_client = nullptr;
+    TrackerClient* m_trackerClient = nullptr;
     AppSettings m_settings;
 
     QHash<QString, WeatherSnapshot> m_snapshots;
@@ -147,6 +155,23 @@ private:
     // All locations tab widgets
     QLabel* m_locCountLabel = nullptr;
     QTableWidget* m_allLocTable = nullptr;
+
+    // Interactive Map & Trackers widgets
+    QTabWidget* m_radarSubTabs = nullptr;
+    WeatherMapWidget* m_mapWidget = nullptr;
+    QPushButton* m_radarLoopBtn = nullptr;
+    QLabel* m_radarFrameLabel = nullptr;
+    QCheckBox* m_chkRadar = nullptr;
+    QCheckBox* m_chkSat = nullptr;
+    QCheckBox* m_chkHurricane = nullptr;
+    QCheckBox* m_chkSevere = nullptr;
+    QCheckBox* m_chkWinter = nullptr;
+    QLabel* m_trackerStatusLabel = nullptr;
+    QLabel* m_mapInspectorLabel = nullptr;
+    QString m_hurrStatus = "Hurricanes: loading...";
+    QString m_sevStatus = "Severe: loading...";
+    QString m_winStatus = "Winter: loading...";
+    bool m_mapLoadedOnce = false;
 
     // Radar & Satellite tab widgets
     QComboBox* m_radarSourceCombo = nullptr;

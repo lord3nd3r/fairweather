@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(Fairweather VERSION 0.1.0 LANGUAGES C CXX)
+project(Fairweather VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,12 +9,17 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Test)
 
 add_library(fairweather_core STATIC
     src/weather_types.h
+    src/map_types.h
     src/weather_utils.h
     src/weather_utils.cpp
     src/weather_icons.h
     src/weather_icons.cpp
     src/weather_client.h
     src/weather_client.cpp
+    src/tracker_client.h
+    src/tracker_client.cpp
+    src/weather_map_widget.h
+    src/weather_map_widget.cpp
     src/settings_manager.h
     src/settings_manager.cpp
     src/weather_logger.h
@@ -48,3 +53,4 @@ add_test(NAME fairweather_tests COMMAND fairweather_tests)
 
 install(TARGETS fairweather RUNTIME DESTINATION bin)
 install(FILES data/fairweather.desktop DESTINATION share/applications)
+install(FILES data/fairweather.svg DESTINATION share/icons/hicolor/scalable/apps)

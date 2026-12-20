@@ -7,6 +7,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDesktopServices>
@@ -37,6 +38,7 @@ namespace fw {
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent),
       m_client(new WeatherClient(this)),
+      m_trackerClient(new TrackerClient(this)),
       m_refreshTimer(new QTimer(this)) {
     m_settings = m_settingsMgr.load();
     setWindowTitle("Fairweather");
@@ -55,6 +57,28 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_client, &WeatherClient::alertsReady, this, &MainWindow::onAlertsReady);
     connect(m_client, &WeatherClient::radarStationDiscovered, this, &MainWindow::onRadarStationDiscovered);
     connect(m_client, &WeatherClient::mediaImageReady, this, &MainWindow::onMediaImageReady);
+    connect(m_trackerClient, &TrackerClient::hurricaneDataReady, this,
+            [this](const QVector<HurricaneStorm>&, const QVector<MapOverlayFeature>& feats, const QString& status) {
+                m_hurrStatus = status;
+                if (m_mapWidget) m_mapWidget->setTrackerFeatures(TrackerLayer::Hurricane, feats);
+                if (m_trackerStatusLabel) m_trackerStatusLabel->setText(m_hurrStatus + "  |  " + m_sevStatus + "  |  " + m_winStatus);
+            });
+    connect(m_trackerClient, &TrackerClient::severeTornadoDataReady, this,
+            [this](const QVector<MapOverlayFeature>& feats, const QString& status) {
+                m_sevStatus = status;
+                if (m_mapWidget) m_mapWidget->setTrackerFeatures(TrackerLayer::SevereTornado, feats);
+                if (m_trackerStatusLabel) m_trackerStatusLabel->setText(m_hurrStatus + "  |  " + m_sevStatus + "  |  " + m_winStatus);
+            });
+    connect(m_trackerClient, &TrackerClient::iceWinterDataReady, this,
+            [this](const QVector<MapOverlayFeature>& feats, const QString& status) {
+                m_winStatus = status;
+                if (m_mapWidget) m_mapWidget->setTrackerFeatures(TrackerLayer::IceWinter, feats);
+                if (m_trackerStatusLabel) m_trackerStatusLabel->setText(m_hurrStatus + "  |  " + m_sevStatus + "  |  " + m_winStatus);
+            });
+    connect(m_trackerClient, &TrackerClient::rainViewerReady, this,
+            [this](const RainViewerInfo& info) {
+                if (m_mapWidget) m_mapWidget->setRainViewerInfo(info);
+            });
     connect(m_refreshTimer, &QTimer::timeout, this, &MainWindow::onRefreshAllClicked);
 
     auto* refreshShortcut = new QShortcut(QKeySequence(Qt::Key_F5), this);
@@ -373,15 +397,122 @@ void MainWindow::setupAllLocationsTab() {
 
 void MainWindow::setupRadarTab() {
     auto* page = new QWidget();
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(12, 12, 12, 12);
+    auto* root = new QVBoxLayout(page);
+    root->setContentsMargins(8, 8, 8, 8);
+    root->setSpacing(6);
+
+    m_radarSubTabs = new QTabWidget();
+
+    // --- Sub-tab 1: Interactive Map & Storm Trackers ---
+    auto* mapPage = new QWidget();
+    auto* mapLayout = new QVBoxLayout(mapPage);
+    mapLayout->setContentsMargins(8, 8, 8, 8);
+    mapLayout->setSpacing(6);
+
+    auto* navRow = new QHBoxLayout();
+    auto* zoomInBtn = new QPushButton("+");
+    zoomInBtn->setFixedWidth(34);
+    zoomInBtn->setToolTip("Zoom in");
+    auto* zoomOutBtn = new QPushButton("−");
+    zoomOutBtn->setFixedWidth(34);
+    zoomOutBtn->setToolTip("Zoom out");
+    auto* centerBtn = new QPushButton("Center on Location");
+    auto* usViewBtn = new QPushButton("US Overview");
+    auto* refreshMapBtn = new QPushButton("Refresh Map && Trackers");
+
+    m_radarLoopBtn = new QPushButton("▶ Play Radar Loop");
+    m_radarLoopBtn->setCheckable(true);
+    m_radarFrameLabel = new QLabel("NEXRAD Live");
+    m_radarFrameLabel->setStyleSheet("font-weight: bold; padding: 0 6px;");
+
+    navRow->addWidget(zoomInBtn);
+    navRow->addWidget(zoomOutBtn);
+    navRow->addWidget(centerBtn);
+    navRow->addWidget(usViewBtn);
+    navRow->addWidget(refreshMapBtn);
+    navRow->addStretch();
+    navRow->addWidget(m_radarLoopBtn);
+    navRow->addWidget(m_radarFrameLabel);
+    mapLayout->addLayout(navRow);
+
+    auto* layerRow = new QHBoxLayout();
+    auto* layersLbl = new QLabel("Layers:");
+    layersLbl->setStyleSheet("font-weight: bold;");
+    m_chkRadar = new QCheckBox("Live Radar");
+    m_chkRadar->setChecked(true);
+    m_chkSat = new QCheckBox("GOES Satellite");
+    m_chkSat->setChecked(false);
+    m_chkHurricane = new QCheckBox("Hurricanes (NHC)");
+    m_chkHurricane->setChecked(true);
+    m_chkSevere = new QCheckBox("Tornado && Severe (SPC/NWS)");
+    m_chkSevere->setChecked(true);
+    m_chkWinter = new QCheckBox("Ice && Winter (WPC/NWS)");
+    m_chkWinter->setChecked(true);
+
+    layerRow->addWidget(layersLbl);
+    layerRow->addWidget(m_chkRadar);
+    layerRow->addWidget(m_chkSat);
+    layerRow->addWidget(m_chkHurricane);
+    layerRow->addWidget(m_chkSevere);
+    layerRow->addWidget(m_chkWinter);
+    layerRow->addStretch();
+    mapLayout->addLayout(layerRow);
+
+    m_trackerStatusLabel = new QLabel("Tracker layers will load when viewed...");
+    m_trackerStatusLabel->setStyleSheet("font-size: 11px;");
+    m_trackerStatusLabel->setWordWrap(true);
+    mapLayout->addWidget(m_trackerStatusLabel);
+
+    m_mapWidget = new WeatherMapWidget();
+    mapLayout->addWidget(m_mapWidget, 1);
+
+    m_mapInspectorLabel = new QLabel("Click any warning polygon, SPC/WPC outlook, or storm marker on the map to inspect details. Drag to pan, scroll wheel to zoom.");
+    m_mapInspectorLabel->setWordWrap(true);
+    m_mapInspectorLabel->setStyleSheet("padding: 6px 8px; border: 1px solid #b9cde0; border-radius: 5px; font-size: 12px;");
+    mapLayout->addWidget(m_mapInspectorLabel);
+
+    connect(zoomInBtn, &QPushButton::clicked, m_mapWidget, &WeatherMapWidget::zoomIn);
+    connect(zoomOutBtn, &QPushButton::clicked, m_mapWidget, &WeatherMapWidget::zoomOut);
+    connect(centerBtn, &QPushButton::clicked, this, [this]() {
+        if (const Location* loc = activeLocation()) {
+            m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->isUS());
+            m_mapWidget->setCenter(loc->latitude, loc->longitude, 7);
+        }
+    });
+    connect(usViewBtn, &QPushButton::clicked, this, &MainWindow::showUsMapOverview);
+    connect(refreshMapBtn, &QPushButton::clicked, this, &MainWindow::onRefreshMapTrackersClicked);
+    connect(m_radarLoopBtn, &QPushButton::toggled, this, [this](bool playing) {
+        m_radarLoopBtn->setText(playing ? "⏸ Stop Loop" : "▶ Play Radar Loop");
+        m_mapWidget->setRadarLoopPlaying(playing);
+    });
+    connect(m_mapWidget, &WeatherMapWidget::radarFrameChanged, m_radarFrameLabel, &QLabel::setText);
+    connect(m_mapWidget, &WeatherMapWidget::featureClicked, this, &MainWindow::onMapFeatureClicked);
+
+    connect(m_chkRadar, &QCheckBox::toggled, m_mapWidget, &WeatherMapWidget::setRadarVisible);
+    connect(m_chkSat, &QCheckBox::toggled, m_mapWidget, &WeatherMapWidget::setSatelliteVisible);
+    connect(m_chkHurricane, &QCheckBox::toggled, this, [this](bool on) {
+        m_mapWidget->setTrackerVisible(TrackerLayer::Hurricane, on);
+    });
+    connect(m_chkSevere, &QCheckBox::toggled, this, [this](bool on) {
+        m_mapWidget->setTrackerVisible(TrackerLayer::SevereTornado, on);
+    });
+    connect(m_chkWinter, &QCheckBox::toggled, this, [this](bool on) {
+        m_mapWidget->setTrackerVisible(TrackerLayer::IceWinter, on);
+    });
+
+    m_radarSubTabs->addTab(mapPage, "Interactive Map && Trackers");
+
+    // --- Sub-tab 2: Static & Loop Imagery ---
+    auto* staticPage = new QWidget();
+    auto* layout = new QVBoxLayout(staticPage);
+    layout->setContentsMargins(8, 8, 8, 8);
     layout->setSpacing(8);
 
     auto* bar = new QHBoxLayout();
     auto* srcLbl = new QLabel("Imagery Source:");
     srcLbl->setStyleSheet("font-weight: bold;");
     m_radarSourceCombo = new QComboBox();
-    m_radarSourceCombo->setMinimumWidth(320);
+    m_radarSourceCombo->setMinimumWidth(340);
     connect(m_radarSourceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::onRadarSourceChanged);
 
@@ -396,9 +527,9 @@ void MainWindow::setupRadarTab() {
     bar->addWidget(m_radarStatusLabel, 1);
     layout->addLayout(bar);
 
-    m_radarImageLabel = new QLabel("Loading imagery...");
+    m_radarImageLabel = new QLabel("Select a layer or click Refresh Image to load imagery.");
     m_radarImageLabel->setAlignment(Qt::AlignCenter);
-    m_radarImageLabel->setMinimumHeight(380);
+    m_radarImageLabel->setMinimumHeight(360);
     m_radarImageLabel->setFrameShape(QFrame::StyledPanel);
     m_radarImageLabel->setStyleSheet("background-color: #101620; color: #c7d5e8;");
     layout->addWidget(m_radarImageLabel, 1);
@@ -407,6 +538,15 @@ void MainWindow::setupRadarTab() {
     attrib->setStyleSheet("font-size: 11px;");
     layout->addWidget(attrib);
 
+    m_radarSubTabs->addTab(staticPage, "Static && Loop Imagery");
+    connect(m_radarSubTabs, &QTabWidget::currentChanged, this, [this](int idx) {
+        if (idx == 1 && !m_radarLoadedOnce) {
+            m_radarLoadedOnce = true;
+            onRefreshRadarClicked();
+        }
+    });
+
+    root->addWidget(m_radarSubTabs, 1);
     m_tabs->addTab(page, "Radar && Satellite");
 }
 
@@ -543,8 +683,10 @@ void MainWindow::rebuildRadarSources() {
                                 "https://radar.weather.gov/ridge/standard/CONUS_0.gif");
     m_radarSourceCombo->addItem("US National Radar — CONUS (Animated Loop)",
                                 "https://radar.weather.gov/ridge/standard/CONUS_loop.gif");
-    m_radarSourceCombo->addItem("GOES-19 East Satellite — CONUS GeoColor",
+    m_radarSourceCombo->addItem("GOES-19 East Satellite — CONUS GeoColor (1250×750)",
                                 "https://cdn.star.nesdis.noaa.gov/GOES19/ABI/CONUS/GEOCOLOR/1250x750.jpg");
+    m_radarSourceCombo->addItem("GOES-19 East Satellite — CONUS GeoColor High-Res (5000×3000)",
+                                "https://cdn.star.nesdis.noaa.gov/GOES19/ABI/CONUS/GEOCOLOR/5000x3000.jpg");
     m_radarSourceCombo->addItem("GOES-19 East Satellite — CONUS Infrared",
                                 "https://cdn.star.nesdis.noaa.gov/GOES19/ABI/CONUS/13/1250x750.jpg");
     m_radarSourceCombo->addItem("GOES-18 West Satellite — CONUS GeoColor",
@@ -579,7 +721,13 @@ void MainWindow::onLocationComboChanged(int index) {
     rebuildLocationSelectors();
     rebuildRadarSources();
     updateActiveViews();
-    if (m_tabs->currentIndex() == 3) {
+    if (const Location* loc = activeLocation()) {
+        if (m_mapWidget) {
+            m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->isUS());
+            m_mapWidget->setCenter(loc->latitude, loc->longitude, 6);
+        }
+    }
+    if (m_tabs->currentIndex() == 3 && m_radarSubTabs && m_radarSubTabs->currentIndex() == 1) {
         onRefreshRadarClicked();
     }
 }
@@ -642,7 +790,13 @@ void MainWindow::onRefreshActiveClicked() {
     if (!loc) return;
     m_statusUpdatedLabel->setText(QString("Refreshing %1...").arg(loc->displayName()));
     m_client->fetchWeather(*loc);
-    if (m_tabs->currentIndex() == 3) {
+    if (const Location* loc = activeLocation()) {
+        if (m_mapWidget) {
+            m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->isUS());
+            m_mapWidget->setCenter(loc->latitude, loc->longitude, 6);
+        }
+    }
+    if (m_tabs->currentIndex() == 3 && m_radarSubTabs && m_radarSubTabs->currentIndex() == 1) {
         onRefreshRadarClicked();
     }
 }
@@ -677,10 +831,54 @@ void MainWindow::onPreferencesClicked() {
     }
 }
 
+void MainWindow::selectTab(int index) {
+    if (index >= 0 && index < m_tabs->count()) {
+        m_tabs->setCurrentIndex(index);
+    }
+}
+
+void MainWindow::showUsMapOverview() {
+    if (m_mapWidget) {
+        m_mapWidget->setCenter(39.5, -96.5, 4);
+    }
+}
+
+void MainWindow::onRefreshMapTrackersClicked() {
+    if (m_mapWidget) {
+        m_mapWidget->clearOverlayTileCaches();
+    }
+    m_hurrStatus = "Hurricanes: refreshing...";
+    m_sevStatus = "Severe: refreshing...";
+    m_winStatus = "Winter: refreshing...";
+    if (m_trackerStatusLabel) {
+        m_trackerStatusLabel->setText("Refreshing NHC, SPC, WPC, and NWS tracker layers...");
+    }
+    m_trackerClient->fetchHurricaneTracker();
+    m_trackerClient->fetchSevereTornadoTracker();
+    m_trackerClient->fetchIceWinterTracker();
+    m_trackerClient->fetchRainViewerMetadata();
+}
+
+void MainWindow::onMapFeatureClicked(const MapOverlayFeature& feature) {
+    if (!m_mapInspectorLabel) return;
+    QString detailLine = feature.details;
+    detailLine.replace("\n", " • ");
+    m_mapInspectorLabel->setText(
+        QString("<b>%1</b> (%2) — %3 <i>[Source: %4]</i>")
+            .arg(feature.title.toHtmlEscaped(),
+                 feature.category.toHtmlEscaped(),
+                 detailLine.toHtmlEscaped(),
+                 feature.source.toHtmlEscaped()));
+}
+
 void MainWindow::onTabChanged(int index) {
-    if (index == 3 && !m_radarLoadedOnce) {
-        m_radarLoadedOnce = true;
-        onRefreshRadarClicked();
+    if (index == 3 && !m_mapLoadedOnce) {
+        m_mapLoadedOnce = true;
+        if (const Location* loc = activeLocation()) {
+            m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->isUS());
+            m_mapWidget->setCenter(loc->latitude, loc->longitude, 5);
+        }
+        onRefreshMapTrackersClicked();
     } else if (index == 5) {
         onReloadLogClicked();
     }
