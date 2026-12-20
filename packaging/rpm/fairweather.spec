@@ -3,7 +3,7 @@ Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Native desktop weather client with interactive radar map and storm trackers
 License:        MIT
-URL:            https://github.com/fairweather-app/fairweather
+URL:            https://github.com/lord3nd3r/fairweather
 Packager:       Kristopher Craig <lord3nd3r@gmail.com>
 
 BuildRequires:  cmake >= 3.16
