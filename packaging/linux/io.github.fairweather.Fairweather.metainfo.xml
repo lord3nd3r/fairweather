@@ -22,6 +22,11 @@
     <category>Utility</category>
   </categories>
   <releases>
+    <release version="0.2.2" date="2026-12-20">
+      <description>
+        <p>Security hardening release: input and URL validation, network response size limits, owner-only file permissions, CSV formula escaping, and automated CodeQL and Trivy scanning.</p>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-20">
       <description>
         <p>Added a Docker image published to GitHub Container Registry and a Docker image archive on the GitHub Release.</p>

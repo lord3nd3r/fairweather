@@ -9,7 +9,7 @@
 namespace fw {
 
 constexpr int kMaxFavoriteLocations = 20;
-constexpr const char* kAppVersion = "0.2.1";
+constexpr const char* kAppVersion = "0.2.2";
 constexpr qint64 kMaxJsonResponseBytes = 5 * 1024 * 1024;
 constexpr qint64 kMaxTileResponseBytes = 2 * 1024 * 1024;
 constexpr qint64 kMaxMediaResponseBytes = 15 * 1024 * 1024;

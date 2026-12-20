@@ -10,9 +10,8 @@ This document summarizes Fairweather's data handling, automated security scannin
 
 | Version / Branch | Security Updates |
 | --- | --- |
-| `main` (post-`v0.2.1`) | Supported (contains all security fixes below) |
-| `v0.2.1` | Published release tag (immutable; does not yet include the post-tag fixes on `main`) |
-| `v0.2.0` and earlier | Not supported |
+| `v0.2.2` / `main` | Supported (contains all security fixes below) |
+| `v0.2.1` and earlier | Not supported (immutable tags; do not include the security fixes added in `v0.2.2`) |
 
 ---
 
@@ -51,14 +50,14 @@ Automated security workflows run on every push to `main` and on a weekly schedul
 - **CI Build & Tests:** `.github/workflows/ci.yml` builds and runs all unit tests on Linux, Windows, and macOS, plus builds and smoke-tests the Docker image.
 - **Secret Scanning & Push Protection:** Enabled on the GitHub repository.
 
-### Verified Scan Results (December 20, 2026 — Commit `6b2b1db`)
+### Verified Scan Results (December 20, 2026 — Commit `d6e2de4`)
 
 | Check | Status | Result | Workflow Run |
 | --- | --- | --- | --- |
-| **CodeQL (C/C++, `security-extended`, 95 rules)** | Passed | **0 alerts** | [Run #50665178712](https://github.com/lord3nd3r/fairweather/actions/runs/50665178712) |
-| **Trivy Repository Scan (`vuln,secret`)** | Passed | **0 vulnerabilities, 0 secrets** | [Run #50665178811](https://github.com/lord3nd3r/fairweather/actions/runs/50665178811) |
-| **Trivy Docker Image Scan (`ubuntu:24.04` runtime)** | Passed | **0 CRITICAL, 0 HIGH, 0 fixable CVEs**; 175 unfixed upstream Ubuntu 24.04 `MEDIUM` advisories (181 SARIF entries across 62 unique CVEs) | [Run #50665178811](https://github.com/lord3nd3r/fairweather/actions/runs/50665178811) |
-| **CI Build & Unit Tests (Linux, Windows, macOS, Docker)** | Passed | **18 / 18 unit tests passed** (including 6 new security regression test suites) | [Run #50665178657](https://github.com/lord3nd3r/fairweather/actions/runs/50665178657) |
+| **CodeQL (C/C++, `security-extended`, 95 rules)** | Passed | **0 open alerts** | [Run #50665606577](https://github.com/lord3nd3r/fairweather/actions/runs/50665606577) |
+| **Trivy Repository Scan (`vuln,secret`)** | Passed | **0 vulnerabilities, 0 secrets** | [Run #50665606614](https://github.com/lord3nd3r/fairweather/actions/runs/50665606614) |
+| **Trivy Docker Image Scan (`ubuntu:24.04` runtime)** | Passed | **0 CRITICAL, 0 HIGH, 0 fixable CVEs**; **181 open GitHub Code Scanning alerts** (**175 medium, 6 low**) across 62 unique unfixed upstream Ubuntu 24.04 CVEs | [Run #50665606614](https://github.com/lord3nd3r/fairweather/actions/runs/50665606614) |
+| **CI Build & Unit Tests (Linux, Windows, macOS, Docker)** | Passed | **18 / 18 unit tests passed** (including 6 new security regression test suites) | [Run #50665606637](https://github.com/lord3nd3r/fairweather/actions/runs/50665606637) |
 
 *Note on Trivy Docker scan:* The initial scan on commit `2d37df9` ([Run #50664014561](https://github.com/lord3nd3r/fairweather/actions/runs/50664014561)) flagged 2 fixable `HIGH` vulnerabilities (`CVE-2026-150246` in `login`/`passwd`) and 1 fixable `MEDIUM` vulnerability (`CVE-2026-91094` in `dpkg`) in the base Ubuntu 24.04 layer (`Total: 186 — CRITICAL: 0, HIGH: 2, MEDIUM: 184`). Commit `4766c46` added `apt-get upgrade -y --no-install-recommends` to the Docker runtime stage, eliminating all fixable and `HIGH` vulnerabilities (`Total: 175 — CRITICAL: 0, HIGH: 0, MEDIUM: 175`, all unfixed upstream in Ubuntu 24.04).
 
@@ -87,7 +86,7 @@ Regression tests covering coordinate validation, radar station sanitization, Rai
 
 ## Remaining Limitations
 
-- **Upstream Ubuntu 24.04 container advisories:** The Trivy scan currently reports 175 unfixed upstream `MEDIUM` advisories in Ubuntu 24.04 / Qt 6 base packages (such as XML/network/Perl packages shipped by Ubuntu). None currently have an Ubuntu 24.04 fix; the scheduled weekly Trivy scan tracks updates as Ubuntu publishes fixes or when upgrading the base image.
+- **Upstream Ubuntu 24.04 container advisories (181 open alerts):** GitHub Code Scanning currently has **181 open Trivy alerts (175 medium, 6 low)** across 62 unique CVEs in Ubuntu 24.04 / Qt 6 base packages (such as XML/network/Perl packages shipped by Ubuntu). All 181 remain unresolved because no Ubuntu 24.04 fix is currently published; none are `CRITICAL` or `HIGH`, and the scheduled weekly Trivy scan tracks updates as Ubuntu publishes fixes or when upgrading the base image.
 - **Unsigned release artifacts:** GitHub Release binaries (`.deb`, `.rpm`, AppImage, Windows `.exe`/`.zip`, macOS `.dmg`) are accompanied by `SHA256SUMS.txt` but are not currently cryptographically code-signed or notarized.
 - **Build-time third-party tooling:** Release workflows download `linuxdeploy` (`continuous` tag), Homebrew Qt on macOS, and Chocolatey NSIS on Windows without SHA-256 digest pinning.
 - **X11 container isolation:** Running the Docker image on X11 requires mounting the host X11 socket (and optionally `.Xauthority`), which inherits standard X11 client trust boundaries. See [docs/DOCKER.md](docs/DOCKER.md).
