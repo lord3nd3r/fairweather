@@ -38,8 +38,8 @@ LABEL org.opencontainers.image.title="Fairweather" \
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Qt 6 runtime, X11 (xcb) and Wayland platform plugins, OpenGL/EGL, fonts, and TLS certificates.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Apply latest Ubuntu security updates, then install Qt 6 runtime, X11/Wayland plugins, OpenGL/EGL, fonts, and TLS certificates.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
         libqt6core6t64 \
         libqt6gui6t64 \
         libqt6widgets6t64 \
