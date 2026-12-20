@@ -29,10 +29,12 @@ cmake --build build
 %install
 DESTDIR=%{buildroot} cmake --install build
 QT_QPA_PLATFORM=offscreen ./build/fairweather --export-icons %{buildroot}%{_datadir}/icons/hicolor
+cp %{_sourcedir}/fairweather-%{version}/LICENSE ./LICENSE
+cp %{_sourcedir}/fairweather-%{version}/README.md ./README.md
 
 %files
-%license %{_sourcedir}/fairweather-%{version}/LICENSE
-%doc %{_sourcedir}/fairweather-%{version}/README.md
+%license LICENSE
+%doc README.md
 %{_bindir}/fairweather
 %{_datadir}/applications/fairweather.desktop
 %{_datadir}/icons/hicolor/*/apps/fairweather.png
