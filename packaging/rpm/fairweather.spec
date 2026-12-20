@@ -1,5 +1,5 @@
 Name:           fairweather
-Version:        0.2.2
+Version:        1.0.0
 Release:        1%{?dist}
 Summary:        Native desktop weather client with interactive radar map and storm trackers
 License:        MIT
@@ -42,6 +42,9 @@ cp %{_sourcedir}/fairweather-%{version}/README.md ./README.md
 %{_datadir}/metainfo/io.github.fairweather.Fairweather.metainfo.xml
 
 %changelog
+* Sun Dec 20 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.0.0-1
+- 1.0.0 release: Help menu and About dialog with release update check, version shown in the app, release signing and attestations, and all security fixes.
+
 * Sun Dec 20 2026 Kristopher Craig <lord3nd3r@gmail.com> - 0.2.2-1
 - Security hardening: input/URL validation, network response size limits, owner-only file permissions, CSV formula escaping, and updated Ubuntu runtime security packages.
 

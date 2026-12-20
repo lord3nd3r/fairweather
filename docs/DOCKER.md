@@ -15,13 +15,13 @@ Pull the published image from GitHub Container Registry:
 docker pull ghcr.io/lord3nd3r/fairweather:latest
 ```
 
-Version tags are also published, for example `ghcr.io/lord3nd3r/fairweather:0.2.2`.
+Version tags are also published, for example `ghcr.io/lord3nd3r/fairweather:1.0.0`.
 
 Or load the image archive attached to the [GitHub Release](https://github.com/lord3nd3r/fairweather/releases):
 
 ```bash
-docker load < fairweather-0.2.2-docker-amd64.tar.gz
-# loads the image as fairweather:0.2.2
+docker load < fairweather-1.0.0-docker-amd64.tar.gz
+# loads the image as fairweather:1.0.0
 ```
 
 Or build it yourself from a checkout of the repository:
@@ -31,7 +31,7 @@ docker build -t fairweather:local .
 ```
 
 The examples below use `ghcr.io/lord3nd3r/fairweather:latest`; substitute
-`fairweather:0.2.2` or `fairweather:local` as appropriate. Podman works with the
+`fairweather:1.0.0` or `fairweather:local` as appropriate. Podman works with the
 same commands (`podman pull`, `podman run`, ...).
 
 ## Run on X11
@@ -100,7 +100,7 @@ docker run --rm -e QT_QPA_PLATFORM=offscreen ghcr.io/lord3nd3r/fairweather:lates
 
 `.github/workflows/release.yml` builds the image when a version tag (`v*`) is
 pushed, publishes it to `ghcr.io/lord3nd3r/fairweather` tagged with the version
-(for example `0.2.2` and `v0.2.2`) and `latest`, and attaches
+(for example `1.0.0` and `v1.0.0`) and `latest`, and attaches
 `fairweather-<version>-docker-amd64.tar.gz` to the GitHub Release (listed in
 `SHA256SUMS.txt`). `.github/workflows/ci.yml` builds the image on every push and
 pull request without publishing it.

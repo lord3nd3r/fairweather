@@ -1,6 +1,6 @@
 # Maintainer: Kristopher Craig <lord3nd3r@gmail.com>
 pkgname=fairweather
-pkgver=0.2.2
+pkgver=1.0.0
 pkgrel=1
 pkgdesc="Native Qt 6 desktop weather client with interactive radar map and storm trackers"
 arch=('x86_64' 'aarch64')
