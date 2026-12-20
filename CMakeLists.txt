@@ -26,6 +26,8 @@ add_library(fairweather_core STATIC
     src/weather_logger.cpp
     src/theme_manager.h
     src/theme_manager.cpp
+    src/update_check.h
+    src/update_check.cpp
 )
 
 target_include_directories(fairweather_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -41,6 +43,8 @@ set(FAIRWEATHER_SOURCES
     src/main.cpp
     src/location_dialog.h
     src/location_dialog.cpp
+    src/about_dialog.h
+    src/about_dialog.cpp
     src/settings_dialog.h
     src/settings_dialog.cpp
     src/main_window.h

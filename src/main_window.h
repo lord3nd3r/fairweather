@@ -27,6 +27,7 @@ class QPushButton;
 class QResizeEvent;
 class QTableWidget;
 class QTabWidget;
+class QToolButton;
 class QTextEdit;
 class QTimer;
 
@@ -54,6 +55,7 @@ private slots:
     void onRefreshAllClicked();
     void onToggleUnitsClicked();
     void onPreferencesClicked();
+    void showAboutDialog();
     void onTabChanged(int index);
     void onRadarSourceChanged(int index);
     void onRefreshRadarClicked();
@@ -115,6 +117,7 @@ private:
     QPushButton* m_refreshBtn = nullptr;
     QPushButton* m_unitsBtn = nullptr;
     QPushButton* m_prefsBtn = nullptr;
+    QToolButton* m_helpBtn = nullptr;
 
     // Alert banner
     QPushButton* m_alertBannerBtn = nullptr;

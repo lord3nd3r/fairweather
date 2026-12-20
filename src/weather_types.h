@@ -18,6 +18,20 @@ inline QString appVersionLabel() {
 inline QString appNameAndVersion() {
     return QStringLiteral("Fairweather ") + appVersionLabel();
 }
+
+// Project metadata shown in the About dialog and Help menu.
+constexpr const char* kAppDeveloper = "Kristopher Craig";
+constexpr const char* kAppLicense = "MIT License \u2014 Copyright (c) 2026 Kristopher Craig";
+constexpr const char* kProjectUrl = "https://github.com/lord3nd3r/fairweather";
+constexpr const char* kProjectReleasesUrl = "https://github.com/lord3nd3r/fairweather/releases";
+constexpr const char* kProjectIssuesUrl = "https://github.com/lord3nd3r/fairweather/issues";
+constexpr const char* kProjectSecurityUrl = "https://github.com/lord3nd3r/fairweather/blob/main/SECURITY.md";
+
+// True only for the hardcoded HTTPS project URLs above (exact match).
+inline bool isAllowedProjectUrl(const QString& url) {
+    return url == QLatin1String(kProjectUrl) || url == QLatin1String(kProjectReleasesUrl) ||
+           url == QLatin1String(kProjectIssuesUrl) || url == QLatin1String(kProjectSecurityUrl);
+}
 constexpr qint64 kMaxJsonResponseBytes = 5 * 1024 * 1024;
 constexpr qint64 kMaxTileResponseBytes = 2 * 1024 * 1024;
 constexpr qint64 kMaxMediaResponseBytes = 15 * 1024 * 1024;

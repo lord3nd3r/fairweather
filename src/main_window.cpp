@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "about_dialog.h"
 #include "location_dialog.h"
 #include "settings_dialog.h"
 #include "theme_manager.h"
@@ -19,6 +20,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
+#include <QToolButton>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -125,12 +127,38 @@ void MainWindow::setupUi() {
     m_prefsBtn = new QPushButton("Preferences");
     connect(m_prefsBtn, &QPushButton::clicked, this, &MainWindow::onPreferencesClicked);
 
+    // Compact Help menu next to Preferences.
+    m_helpBtn = new QToolButton();
+    m_helpBtn->setObjectName("helpButton");
+    m_helpBtn->setText("Help");
+    m_helpBtn->setToolTip("Help and about Fairweather");
+    m_helpBtn->setPopupMode(QToolButton::InstantPopup);
+    m_helpBtn->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    auto* helpMenu = new QMenu(m_helpBtn);
+    auto* aboutAct = helpMenu->addAction("About Fairweather");
+    connect(aboutAct, &QAction::triggered, this, &MainWindow::showAboutDialog);
+    helpMenu->addSeparator();
+    const struct { const char* text; const char* url; } helpLinks[] = {
+        {"GitHub Repository", kProjectUrl},
+        {"Releases", kProjectReleasesUrl},
+        {"Report an Issue", kProjectIssuesUrl},
+        {"Security Policy", kProjectSecurityUrl},
+    };
+    for (const auto& link : helpLinks) {
+        auto* act = helpMenu->addAction(QString::fromLatin1(link.text));
+        const QString url = QLatin1String(link.url);
+        act->setToolTip(url);
+        connect(act, &QAction::triggered, this, [url]() { openProjectUrl(url); });
+    }
+    m_helpBtn->setMenu(helpMenu);
+
     topBar->addWidget(locLabel);
     topBar->addWidget(m_locationCombo, 1);
     topBar->addWidget(m_addLocBtn);
     topBar->addWidget(m_refreshBtn);
     topBar->addWidget(m_unitsBtn);
     topBar->addWidget(m_prefsBtn);
+    topBar->addWidget(m_helpBtn);
     rootLayout->addLayout(topBar);
 
     // Alert banner (hidden unless alerts exist)
@@ -638,6 +666,10 @@ void MainWindow::setupTray() {
     m_trayLocationsMenu = m_trayMenu->addMenu("Locations");
     m_trayMenu->addSeparator();
 
+    auto* aboutTrayAct = m_trayMenu->addAction("About Fairweather");
+    connect(aboutTrayAct, &QAction::triggered, this, &MainWindow::showAboutDialog);
+    m_trayMenu->addSeparator();
+
     auto* quitAct = m_trayMenu->addAction("Quit Fairweather");
     connect(quitAct, &QAction::triggered, this, &MainWindow::onQuitTriggered);
 
@@ -832,6 +864,11 @@ void MainWindow::onToggleUnitsClicked() {
     m_settingsMgr.save(m_settings);
     updateActiveViews();
     updateAllLocationsTable();
+}
+
+void MainWindow::showAboutDialog() {
+    AboutDialog dlg(this);
+    dlg.exec();
 }
 
 void MainWindow::onPreferencesClicked() {

@@ -6,6 +6,7 @@
 #include "weather_logger.h"
 #include "weather_utils.h"
 #include "weather_types.h"
+#include "update_check.h"
 
 #include <QTemporaryDir>
 #include <QTimeZone>
@@ -21,6 +22,85 @@ private slots:
         QCOMPARE(QString::fromLatin1(fw::kAppVersion), QString(FAIRWEATHER_PROJECT_VERSION));
         QCOMPARE(fw::appVersionLabel(), QString("v") + QString::fromLatin1(fw::kAppVersion));
         QCOMPARE(fw::appNameAndVersion(), QString("Fairweather v") + QString::fromLatin1(fw::kAppVersion));
+    }
+
+    void testProjectMetadataConstants() {
+        QCOMPARE(QString::fromUtf8(fw::kAppDeveloper), QString("Kristopher Craig"));
+        QCOMPARE(QString::fromUtf8(fw::kAppLicense),
+                 QString("MIT License ") + QChar(0x2014) + QString(" Copyright (c) 2026 Kristopher Craig"));
+        QCOMPARE(QString::fromLatin1(fw::kProjectUrl), QString("https://github.com/lord3nd3r/fairweather"));
+        QCOMPARE(QString::fromLatin1(fw::kProjectReleasesUrl), QString("https://github.com/lord3nd3r/fairweather/releases"));
+        QCOMPARE(QString::fromLatin1(fw::kProjectIssuesUrl), QString("https://github.com/lord3nd3r/fairweather/issues"));
+        QCOMPARE(QString::fromLatin1(fw::kProjectSecurityUrl), QString("https://github.com/lord3nd3r/fairweather/blob/main/SECURITY.md"));
+        for (const char* url : {fw::kProjectUrl, fw::kProjectReleasesUrl, fw::kProjectIssuesUrl, fw::kProjectSecurityUrl}) {
+            QVERIFY(fw::isAllowedProjectUrl(QString::fromLatin1(url)));
+            QVERIFY(QString::fromLatin1(url).startsWith("https://github.com/lord3nd3r/fairweather"));
+        }
+        QVERIFY(!fw::isAllowedProjectUrl("http://github.com/lord3nd3r/fairweather"));
+        QVERIFY(!fw::isAllowedProjectUrl("https://github.com/lord3nd3r/fairweather/"));
+        QVERIFY(!fw::isAllowedProjectUrl("https://evil.example/"));
+        QVERIFY(!fw::isAllowedProjectUrl("file:///etc/passwd"));
+        QVERIFY(!fw::isAllowedProjectUrl(QString()));
+    }
+
+    void testReleaseVersionComparison() {
+        QCOMPARE(fw::normalizeVersionString("v1.0.0"), QString("1.0.0"));
+        QCOMPARE(fw::normalizeVersionString(" V0.2.2 "), QString("0.2.2"));
+        QVERIFY(fw::isValidVersionString("v1.0.0"));
+        QVERIFY(fw::isValidVersionString("1.2"));
+        QVERIFY(!fw::isValidVersionString("latest"));
+        QVERIFY(!fw::isValidVersionString("1.0.0-beta"));
+        QVERIFY(!fw::isValidVersionString(""));
+        QVERIFY(fw::compareVersions("v1.0.0", "0.2.2") > 0);
+        QVERIFY(fw::compareVersions("0.2.2", "v1.0.0") < 0);
+        QCOMPARE(fw::compareVersions("v0.2.2", "0.2.2"), 0);
+        QVERIFY(fw::compareVersions("0.10.0", "0.9.9") > 0);
+        QVERIFY(fw::compareVersions("1.0.0", "1.0.1") < 0);
+    }
+
+    void testReleaseUrlValidation() {
+        QVERIFY(fw::isAllowedReleasePageUrl("https://github.com/lord3nd3r/fairweather/releases/tag/v1.0.0"));
+        QVERIFY(fw::isAllowedReleasePageUrl("https://github.com/lord3nd3r/fairweather/releases/latest"));
+        QVERIFY(!fw::isAllowedReleasePageUrl("https://github.com/lord3nd3r/fairweather/releases/"));
+        QVERIFY(!fw::isAllowedReleasePageUrl("https://github.com/lord3nd3r/fairweather/releases"));
+        QVERIFY(!fw::isAllowedReleasePageUrl("http://github.com/lord3nd3r/fairweather/releases/tag/v1.0.0"));
+        QVERIFY(!fw::isAllowedReleasePageUrl("https://github.com/evil/fairweather/releases/tag/v1.0.0"));
+        QVERIFY(!fw::isAllowedReleasePageUrl("https://github.com.evil.example/lord3nd3r/fairweather/releases/tag/v1"));
+        QVERIFY(!fw::isAllowedReleasePageUrl("https://evil.example/github.com/lord3nd3r/fairweather/releases/tag/v1"));
+        QVERIFY(!fw::isAllowedReleasePageUrl("https://github.com/lord3nd3r/fairweather/releases/../../evil/repo"));
+        QVERIFY(!fw::isAllowedReleasePageUrl("https://user@github.com/lord3nd3r/fairweather/releases/tag/v1.0.0"));
+        QVERIFY(!fw::isAllowedReleasePageUrl("https://github.com:8443/lord3nd3r/fairweather/releases/tag/v1.0.0"));
+        QVERIFY(!fw::isAllowedReleasePageUrl("javascript:alert(1)"));
+        QVERIFY(!fw::isAllowedReleasePageUrl(QString()));
+        QCOMPARE(fw::sanitizedReleasePageUrl("https://evil.example/"), QString(fw::kProjectReleasesUrl));
+        QCOMPARE(fw::sanitizedReleasePageUrl("https://github.com/lord3nd3r/fairweather/releases/tag/v1.0.0"),
+                 QString("https://github.com/lord3nd3r/fairweather/releases/tag/v1.0.0"));
+    }
+
+    void testLatestReleaseJsonParser() {
+        QByteArray good = "{\"tag_name\":\"v1.0.0\",\"html_url\":\"https://github.com/lord3nd3r/fairweather/releases/tag/v1.0.0\",\"draft\":false,\"prerelease\":false}";
+        auto ok = fw::parseLatestReleaseJson(good);
+        QVERIFY(ok.valid);
+        QCOMPARE(ok.tagName, QString("v1.0.0"));
+        QCOMPARE(ok.version, QString("1.0.0"));
+        QCOMPARE(ok.releaseUrl, QString("https://github.com/lord3nd3r/fairweather/releases/tag/v1.0.0"));
+
+        auto badUrl = fw::parseLatestReleaseJson("{\"tag_name\":\"v1.1.0\",\"html_url\":\"https://evil.example/download.exe\"}");
+        QVERIFY(badUrl.valid);
+        QCOMPARE(badUrl.releaseUrl, QString(fw::kProjectReleasesUrl));
+
+        auto draft = fw::parseLatestReleaseJson("{\"tag_name\":\"v1.1.0\",\"html_url\":\"https://github.com/lord3nd3r/fairweather/releases/tag/v1.1.0\",\"draft\":true}");
+        QVERIFY(!draft.valid);
+        QVERIFY(draft.ignored);
+
+        auto pre = fw::parseLatestReleaseJson("{\"tag_name\":\"v1.1.0-rc1\",\"html_url\":\"https://github.com/lord3nd3r/fairweather/releases/tag/v1.1.0-rc1\",\"prerelease\":true}");
+        QVERIFY(!pre.valid);
+        QVERIFY(pre.ignored);
+
+        QVERIFY(!fw::parseLatestReleaseJson("not json").valid);
+        QVERIFY(!fw::parseLatestReleaseJson("[]").valid);
+        QVERIFY(!fw::parseLatestReleaseJson("{\"message\":\"Not Found\"}").valid);
+        QVERIFY(!fw::parseLatestReleaseJson("{\"tag_name\":\"<b>v9</b>\"}").valid);
     }
 
     void testWeatherCodesAndCompass() {

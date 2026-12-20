@@ -26,6 +26,10 @@ QString themeStylesheet(ThemeId theme) {
                 QPushButton { background-color: #29384d; color: #eef4fb; border: 1px solid #3c4f6b; border-radius: 5px; padding: 6px 12px; }
                 QPushButton:hover { background-color: #354965; }
                 QPushButton:pressed { background-color: #223042; }
+                QToolButton#helpButton { background-color: #29384d; color: #eef4fb; border: 1px solid #3c4f6b; border-radius: 5px; padding: 6px 12px; }
+                QToolButton#helpButton:hover { background-color: #354965; }
+                QToolButton#helpButton:pressed, QToolButton#helpButton:open { background-color: #223042; }
+                QToolButton#helpButton::menu-indicator { image: none; width: 0px; }
                 QComboBox, QLineEdit, QSpinBox { background-color: #1c2330; color: #e6edf5; border: 1px solid #38475e; border-radius: 4px; padding: 4px 8px; }
                 QTableWidget, QTextEdit, QPlainTextEdit, QListWidget { background-color: #1a212d; color: #e6edf5; border: 1px solid #2d384a; gridline-color: #2a3446; }
                 QHeaderView::section { background-color: #232d3f; color: #cdd9e8; padding: 6px; border: 1px solid #2d384a; font-weight: bold; }
@@ -52,6 +56,10 @@ QString themeStylesheet(ThemeId theme) {
                 QPushButton { background-color: #ffffff; color: #1b2838; border: 1px solid #bed0e3; border-radius: 5px; padding: 6px 12px; }
                 QPushButton:hover { background-color: #e9f3fe; border-color: #7eb0e2; }
                 QPushButton:pressed { background-color: #d7e8fb; }
+                QToolButton#helpButton { background-color: #ffffff; color: #1b2838; border: 1px solid #bed0e3; border-radius: 5px; padding: 6px 12px; }
+                QToolButton#helpButton:hover { background-color: #e9f3fe; border-color: #7eb0e2; }
+                QToolButton#helpButton:pressed, QToolButton#helpButton:open { background-color: #d7e8fb; }
+                QToolButton#helpButton::menu-indicator { image: none; width: 0px; }
                 QComboBox, QLineEdit, QSpinBox { background-color: #ffffff; color: #1b2838; border: 1px solid #bed0e3; border-radius: 4px; padding: 4px 8px; }
                 QTableWidget, QTextEdit, QPlainTextEdit, QListWidget { background-color: #ffffff; color: #1b2838; border: 1px solid #d2deec; gridline-color: #e5edf6; }
                 QHeaderView::section { background-color: #edf4fc; color: #26415f; padding: 6px; border: 1px solid #d2deec; font-weight: bold; }

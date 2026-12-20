@@ -29,6 +29,7 @@ All outbound requests use HTTPS with `QNetworkRequest::NoLessSafeRedirectPolicy`
 - **OpenStreetMap** (`tile.openstreetmap.org`): base map tiles.
 - **Iowa Environmental Mesonet** (`mesonet.agron.iastate.edu`): US NEXRAD radar and GOES-East map tiles.
 - **RainViewer** (`api.rainviewer.com`, `*.rainviewer.com`): international radar tiles outside the US.
+- **GitHub Releases API** (`api.github.com`): checked only when the About Fairweather dialog is opened or its **Check for Updates** button is clicked, to compare the installed version with the latest published release. The request sends only the `Fairweather/<version>` User-Agent and asks for JSON; no personal data, location, or identifiers are sent. The response is capped at 1 MiB, draft and prerelease entries are ignored, and the release page link is only opened if it is an `https://github.com/lord3nd3r/fairweather/releases/...` URL. Fairweather never downloads or runs updates automatically.
 
 Each contacted service sees the connecting IP address and requested coordinates/map tiles, as with any standard web request.
 
