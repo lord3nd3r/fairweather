@@ -10,7 +10,8 @@ This document summarizes Fairweather's data handling, automated security scannin
 
 | Version / Branch | Security Updates |
 | --- | --- |
-| `v1.2.2` / `main` | Supported (contains all security fixes below) |
+| `v1.2.3` / `main` | Supported (contains all security fixes below) |
+| `v1.2.2` | Superseded by `v1.2.3` (contains all security fixes below) |
 | `v1.2.1` | Superseded by `v1.2.2` (contains all security fixes below) |
 | `v1.2.0` | Superseded by `v1.2.1` (contains all security fixes below) |
 | `v1.1.1` | Superseded by `v1.2.0` (contains all security fixes below) |
@@ -122,11 +123,11 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 **GHCR Docker image:**
 
 ```bash
-cosign verify ghcr.io/lord3nd3r/fairweather:1.2.2 \
+cosign verify ghcr.io/lord3nd3r/fairweather:1.2.3 \
   --certificate-identity-regexp "^https://github.com/lord3nd3r/fairweather/" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
 
-gh attestation verify oci://ghcr.io/lord3nd3r/fairweather:1.2.2 --repo lord3nd3r/fairweather
+gh attestation verify oci://ghcr.io/lord3nd3r/fairweather:1.2.3 --repo lord3nd3r/fairweather
 ```
 
 ### Signing Limitations

@@ -22,6 +22,11 @@
     <category>Utility</category>
   </categories>
   <releases>
+    <release version="1.2.3" date="2026-12-21">
+      <description>
+        <p>Fixes the Android radar map by replacing the basemap that started requiring an API key with Esri gray basemaps and restoring the radar, alerts, infrared cloud, and precipitation overlays. Also improves reliability on Android and desktop, including radar recovery after outages, city-local forecast hours, safer update checks, and a Windows uninstaller that removes only installed files.</p>
+      </description>
+    </release>
     <release version="1.2.2" date="2026-12-21">
       <description>
         <p>Fixes the Android radar map area, which could stay blank while the timeline kept playing, by sizing the map view explicitly and pinning the map to the full screen.</p>

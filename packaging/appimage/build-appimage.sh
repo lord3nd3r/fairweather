@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build"
-VERSION="1.2.2"
+VERSION="1.2.3"
 ARCH="$(uname -m)"
 APPDIR="$BUILD_DIR/AppDir"
 
