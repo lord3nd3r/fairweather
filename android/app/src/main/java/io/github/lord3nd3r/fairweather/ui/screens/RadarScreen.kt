@@ -3,6 +3,8 @@ package io.github.lord3nd3r.fairweather.ui.screens
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -11,6 +13,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebResourceError
+import android.net.http.SslError
+import android.webkit.SslErrorHandler
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -158,14 +163,33 @@ fun RadarScreen(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
-                WebView(ctx).apply {
+                object : WebView(ctx) {
+                    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+                        super.onSizeChanged(w, h, oldw, oldh)
+                        // Leaflet caches the container size; re-measure whenever the WebView is laid out.
+                        if (w > 0 && h > 0 && (w != oldw || h != oldh)) {
+                            evaluateJavascript("window.fwInvalidateSize && window.fwInvalidateSize();", null)
+                        }
+                    }
+                }.apply {
+                    // Compose AndroidView treats a missing LayoutParams as MATCH_PARENT, but set it
+                    // explicitly so the WebView always fills the Radar tab.
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    isVerticalScrollBarEnabled = false
+                    isHorizontalScrollBarEnabled = false
+                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    setBackgroundColor(0xFF0D1422.toInt())
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.cacheMode = WebSettings.LOAD_DEFAULT
                     settings.builtInZoomControls = false
                     settings.loadsImagesAutomatically = true
-                    settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
+                    // Native full-screen Leaflet page: no wide-viewport / overview scaling.
+                    settings.useWideViewPort = false
+                    settings.loadWithOverviewMode = false
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     webChromeClient = object : WebChromeClient() {
@@ -205,14 +229,45 @@ fun RadarScreen(
                             pageLoaded = true
                             view?.evaluateJavascript("window.fwInvalidateSize && window.fwInvalidateSize();", null)
                         }
+
+                        override fun onReceivedError(
+                            view: WebView,
+                            request: WebResourceRequest,
+                            error: WebResourceError
+                        ) {
+                            Log.w(
+                                "FairweatherRadar",
+                                "Load error " + error.errorCode + " for " + request.url.host + request.url.path +
+                                    ": " + error.description
+                            )
+                        }
+
+                        override fun onReceivedHttpError(
+                            view: WebView,
+                            request: WebResourceRequest,
+                            errorResponse: WebResourceResponse
+                        ) {
+                            Log.w(
+                                "FairweatherRadar",
+                                "HTTP " + errorResponse.statusCode + " for " + request.url.host + request.url.path
+                            )
+                        }
+
+                        override fun onReceivedSslError(
+                            view: WebView,
+                            handler: SslErrorHandler,
+                            error: SslError
+                        ) {
+                            Log.w("FairweatherRadar", "SSL error " + error.primaryError + " for " + error.url)
+                            super.onReceivedSslError(view, handler, error)
+                        }
                     }
                     loadUrl(RadarAssetServer.pageUrl(location.latitude, location.longitude, location.countryCode, isDarkTheme))
                     webView = this
                 }
             },
-            update = { view ->
-                view.evaluateJavascript("window.fwInvalidateSize && window.fwInvalidateSize();", null)
-            },
+            // No update block: RadarScreen recomposes on every radar frame tick (~650 ms), and
+            // sizing is handled by onPageFinished, onSizeChanged and ON_RESUME instead.
             onRelease = { view ->
                 view.destroy()
             }
@@ -222,8 +277,19 @@ fun RadarScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, pageLoaded) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && pageLoaded) {
-                webView?.evaluateJavascript("window.fwRefreshRadar && window.fwRefreshRadar();", null)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    webView?.onResume()
+                    if (pageLoaded) {
+                        webView?.evaluateJavascript(
+                            "window.fwInvalidateSize && window.fwInvalidateSize();" +
+                                "window.fwRefreshRadar && window.fwRefreshRadar();",
+                            null
+                        )
+                    }
+                }
+                Lifecycle.Event.ON_PAUSE -> webView?.onPause()
+                else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

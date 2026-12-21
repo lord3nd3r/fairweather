@@ -10,9 +10,9 @@
 namespace fw {
 
 constexpr int kMaxFavoriteLocations = 20;
-constexpr const char* kAppVersion = "1.2.1";
+constexpr const char* kAppVersion = "1.2.2";
 
-// Human-readable version strings shown in the GUI (e.g. "v1.2.1", "Fairweather v1.2.1").
+// Human-readable version strings shown in the GUI (e.g. "v1.2.2", "Fairweather v1.2.2").
 inline QString appVersionLabel() {
     return QStringLiteral("v") + QLatin1String(kAppVersion);
 }
