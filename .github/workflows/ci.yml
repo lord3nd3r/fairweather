@@ -67,6 +67,17 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: ctest --test-dir build --output-on-failure
 
+      - name: Verify Windows packaging
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y
+            $env:PATH += ";C:\Program Files (x86)\NSIS"
+          }
+          ./packaging/windows/build-windows.ps1 -BuildDir build
+          if (!(Test-Path "Fairweather-*-windows-x64-setup.exe")) { throw "Missing installer" }
+
   docker:
     name: Docker image (build only)
     runs-on: ubuntu-24.04

@@ -12,8 +12,8 @@ OUT_DEB="$ROOT_DIR/${PKG_NAME}_${VERSION}_${ARCH}.deb"
 if [[ ! -x "$BUILD_DIR/fairweather" ]]; then
     echo "Building fairweather first..."
     cmake -S "$ROOT_DIR" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release
-    cmake --build "$BUILD_DIR"
 fi
+cmake --build "$BUILD_DIR" --target fairweather
 
 rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR/DEBIAN"          "$STAGE_DIR/usr/bin"          "$STAGE_DIR/usr/share/applications"          "$STAGE_DIR/usr/share/icons/hicolor/scalable/apps"          "$STAGE_DIR/usr/share/metainfo" \

@@ -1,7 +1,7 @@
 !include "MUI2.nsh"
 
-Name "Fairweather 1.2.2"
-OutFile "..\..\Fairweather-1.2.2-windows-x64-setup.exe"
+Name "Fairweather ${APP_VERSION}"
+OutFile "..\..\Fairweather-${APP_VERSION}-windows-x64-setup.exe"
 InstallDir "$PROGRAMFILES64\Fairweather"
 RequestExecutionLevel admin
 
@@ -21,7 +21,7 @@ RequestExecutionLevel admin
 
 Section "Fairweather" SecMain
     SetOutPath "$INSTDIR"
-    File /r "..\..\build-win\dist\*.*"
+    File /r "${DIST_ROOT}\*.*"
     WriteUninstaller "$INSTDIR\Uninstall.exe"
 
     CreateDirectory "$SMPROGRAMS\Fairweather"
@@ -35,6 +35,10 @@ SectionEnd
 
 Section "Uninstall"
     Delete "$DESKTOP\Fairweather.lnk"
-    RMDir /r "$SMPROGRAMS\Fairweather"
-    RMDir /r "$INSTDIR"
+    Delete "$SMPROGRAMS\Fairweather\Fairweather.lnk"
+    Delete "$SMPROGRAMS\Fairweather\Uninstall Fairweather.lnk"
+    RMDir "$SMPROGRAMS\Fairweather"
+    !include "${UNINSTALL_LIST}"
+    Delete "$INSTDIR\Uninstall.exe"
+    RMDir "$INSTDIR"
 SectionEnd
