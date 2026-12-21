@@ -61,7 +61,10 @@ with sync_playwright() as playwright:
         page.evaluate("fwStepFrame(1)")
         page.wait_for_function("i => last.index === i && last.label.startsWith('RainViewer')", arg=index)
         assert page.locator(".leaflet-fwWeather-pane .leaflet-layer").count() == 1
+    page.evaluate("fwTogglePlay()")
+    page.wait_for_function("last.playing && last.index === 0 && last.label.startsWith('RainViewer')")
     page.evaluate("fwSetOverlay('radar', false)")
+    assert not page.evaluate("last.playing")
     assert page.evaluate("last.label") == "Radar off"
     page.evaluate("fwSetOverlay('gibsSnow',true)")
     page.wait_for_selector('img[src*="/default/default/GoogleMapsCompatible_Level8/"]')

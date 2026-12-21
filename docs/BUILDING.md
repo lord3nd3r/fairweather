@@ -62,6 +62,24 @@ Install Qt 6 (via Homebrew `brew install qt cmake ninja` or the Qt online instal
 
 This builds `build-macos/Fairweather.app` (with `data/fairweather.icns`) and creates `Fairweather-1.2.2-macos-<arch>.dmg`.
 
+### Android
+
+Use JDK 17 and Android SDK Platform 35. From the repository root, run the Gradle wrapper to build a debug APK with its own application ID.
+
+```bash
+cd android
+./gradlew testDebugUnitTest assembleDebug
+```
+
+The APK is in `android/app/build/outputs/apk/debug/`. To test the bundled map without contacting weather services, run the following from the repository root with Python 3.10+ and Google Chrome installed.
+
+```bash
+python3 -m pip install playwright
+python3 tests/radar_smoke.py
+```
+
+The browser test covers provider outages, fallback, switching countries, frame controls, snow imagery requests and alert polygons. Check rendering on a physical Android device as well, since WebView and desktop Chrome can composite the map differently.
+
 ### Windows (Portable `.zip` & NSIS Installer)
 
 Install Visual Studio (C++ workload), CMake, Ninja, Qt 6 (with `windeployqt` on `PATH`), and optionally NSIS (`makensis`), then run from a Visual Studio Developer PowerShell:
@@ -82,5 +100,5 @@ docker build -t fairweather:local .
 
 ### Automated GitHub Actions Releases
 
-- `.github/workflows/ci.yml` builds and runs `ctest` on Linux, Windows, and macOS, and builds the Docker image, on pushes and pull requests.
+- `.github/workflows/ci.yml` builds and runs `ctest` on Linux, Windows, and macOS, checks Windows packaging, runs Android tests, builds a debug APK and builds the Docker image on pushes to `main` and `fix/**` and on pull requests targeting `main`.
 - `.github/workflows/release.yml` builds release artifacts for Linux (`.deb`, `.rpm`, `.AppImage`, source `.tar.gz`), Windows (portable `.zip` & NSIS installer `.exe`), and macOS (`.dmg`), builds and publishes the Docker image to `ghcr.io/lord3nd3r/fairweather` and saves it as a `.tar.gz` image archive, generates `SHA256SUMS.txt`, and attaches them to a GitHub Release when a version tag (e.g. `git tag v1.2.2 && git push origin v1.2.2`) is pushed.

@@ -330,9 +330,8 @@ fun RadarScreen(
                         selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f)
                     ),
                     border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
+                        enabled = pageLoaded,
                         selected = selected,
-                    enabled = pageLoaded,
                         borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                     )
                 )

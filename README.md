@@ -48,6 +48,8 @@ Fairweather (v1.2.2) is a native cross-platform desktop weather application buil
 
 Fairweather includes a native Android app (Kotlin + Jetpack Compose + Material 3) under [`android/`](android/) with current conditions, 24-hour temperature & precipitation chart, sunrise/sunset daylight arc, 7-day forecast, interactive Leaflet radar & satellite overlays, Air Quality & Marine conditions, NOAA SWPC Kp space weather & lunar phase, GPS current location, optional **Abuse Me** commentary, and in-app GitHub release update checks.
 
+On the Radar tab, tap Refresh to reload radar frames. The time shown for RainViewer uses the phone’s clock zone. The US NEXRAD fallback uses relative frame times. Snow cover and other NASA layers show the latest imagery available from each provider, which can be older than the radar. The map’s Alerts layer shows US NWS polygons.
+
 ### Direct APK Install
 1. Download `fairweather-<version>-android.apk` from the [GitHub Releases](https://github.com/lord3nd3r/fairweather/releases) page on your Android phone (Android 8.0+ / API 26+).
 2. Open the downloaded `.apk` and allow installs from your browser/file manager if prompted.
@@ -61,9 +63,10 @@ To sign a release APK locally (or configure persistent upgrade signing in GitHub
 
 ## Public Data Sources
 
+- **Esri Canvas** (`services.arcgisonline.com`) supplies the Android basemap and place labels.
 - **OpenStreetMap** (`tile.openstreetmap.org`): Base map tiles (© OpenStreetMap contributors).
 - **Iowa Environmental Mesonet (IEM)** (`mesonet.agron.iastate.edu`): NEXRAD US radar tiles (current + historical loop frames) and GOES-East visible tiles.
-- **RainViewer** (`api.rainviewer.com`, `tilecache.rainviewer.com`): International radar tiles outside the US.
+- **RainViewer** (`api.rainviewer.com`, `tilecache.rainviewer.com`): Primary radar on Android and global radar on desktop.
 - **Open-Meteo** (`api.open-meteo.com`, `geocoding-api.open-meteo.com`, `air-quality-api.open-meteo.com`, `marine-api.open-meteo.com`): Current conditions, forecasts, geocoding, air quality, and marine conditions.
 - **NOAA / NWS / NHC / SPC / WPC / NESDIS / SWPC** (`api.weather.gov`, `services.swpc.noaa.gov`, etc.): US severe weather alerts, hurricane tracks/cones/outlooks, SPC outlooks, WPC winter probabilities, GOES-19/18 satellite imagery, Planetary K-index, and OVATION Aurora Oval.
 - **Environment and Climate Change Canada (ECCC)** (`api.weather.gc.ca`, `geo.weather.gc.ca`): Canadian weather alerts and GeoMet WMS precipitation radar.

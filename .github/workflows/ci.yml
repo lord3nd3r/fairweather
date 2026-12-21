@@ -98,6 +98,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Test Android radar with offline fixtures
+        run: |
+          python3 -m pip install playwright==1.56.0
+          python3 tests/radar_smoke.py
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
