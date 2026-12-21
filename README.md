@@ -1,5 +1,7 @@
 # Fairweather
 
+[![Donate - PayPal](https://img.shields.io/badge/Donate-PayPal-0070ba?style=for-the-badge&logo=paypal&logoColor=white)](https://3nd3r.net/paypal) [![Donate - Cash App](https://img.shields.io/badge/Donate-Cash%20App-00d632?style=for-the-badge&logo=cashapp&logoColor=white)](https://3nd3r.net/cashapp) [![Donate - Venmo](https://img.shields.io/badge/Donate-Venmo-008cff?style=for-the-badge&logo=venmo&logoColor=white)](https://3nd3r.net/venmo) [![Donate - BTC](https://img.shields.io/badge/Donate-BTC-f7931a?style=for-the-badge&logo=bitcoin&logoColor=white)](https://3nd3r.net/btc)
+
 Fairweather (v1.1.1) is a native cross-platform desktop weather application built with C++17 and Qt 6 for **Linux**, **macOS**, and **Windows**. It uses original code, original procedural vector icons, and free public weather data sources requiring no API key.
 
 **[Download Fairweather v1.1.1 from GitHub Releases](https://github.com/lord3nd3r/fairweather/releases/tag/v1.1.1)**, with packages for Linux, Windows, and macOS.
