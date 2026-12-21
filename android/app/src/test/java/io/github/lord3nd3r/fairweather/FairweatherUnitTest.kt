@@ -88,6 +88,40 @@ class FairweatherUnitTest {
     }
 
     @Test
+    fun currentHourUsesObservationTimeAndDoesNotWrapToMidnight() {
+        val json = """{
+            "current":{"time":"2026-12-20T14:45","temperature_2m":10},
+            "hourly":{"time":["2026-12-20T13:00","2026-12-20T14:00","2026-12-20T15:00"],
+                "temperature_2m":[8,10,11],"uv_index":[3,2,1],"visibility":[9000,8000,7000]}
+        }"""
+        val location = SavedLocation.DEFAULT_SEATTLE
+        val snap = WeatherParsers.parseForecastResponse(json, location)
+        assertEquals("2026-12-20T14:00", snap.hourly.first().timeIso)
+        assertEquals(2.0, snap.current.uvIndex, 0.01)
+        assertEquals(8000.0, snap.current.visibilityMeters, 0.01)
+        assertTrue(WeatherParsers.parseForecastResponse(json.replace("14:45", "16:00"), location).hourly.isEmpty())
+    }
+
+    @Test
+    fun rejectInvalidLocationsAndMissingTemperatures() {
+        val json = """{"results":[{"name":"Invalid","latitude":91,"longitude":0}]}"""
+        assertTrue(WeatherParsers.parseGeocodingResponse(json).isEmpty())
+        assertThrows(IllegalArgumentException::class.java) {
+            WeatherParsers.parseForecastResponse("""{"current":{"temperature_2m":null}}""", SavedLocation.DEFAULT_SEATTLE)
+        }
+    }
+
+    @Test
+    fun releaseDownloadMustMatchRepositoryAndTag() {
+        val json = """{"tag_name":"v1.2.3","assets":[{"name":"app.apk",
+            "browser_download_url":"https://github.com/other/repo/releases/download/v1.2.3/app.apk"}]}"""
+        assertNull(WeatherParsers.parseGitHubRelease(json, "1.2.2").apkDownloadUrl)
+        assertThrows(IllegalArgumentException::class.java) {
+            WeatherParsers.parseGitHubRelease("{}", "1.2.2")
+        }
+    }
+
+    @Test
     fun parseSwpcKpBothFormats() {
         val objectFormat = """
             [

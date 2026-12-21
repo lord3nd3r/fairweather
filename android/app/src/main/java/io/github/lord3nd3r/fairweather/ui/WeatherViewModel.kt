@@ -8,6 +8,8 @@ import io.github.lord3nd3r.fairweather.data.SettingsStore
 import io.github.lord3nd3r.fairweather.data.WeatherRepository
 import io.github.lord3nd3r.fairweather.model.*
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +27,7 @@ data class WeatherUiState(
     val marsWeather: MarsWeatherSummary = MarsWeatherSummary(),
     val isLoading: Boolean = false,
     val isLocatingGps: Boolean = false,
+    val alertsUnavailable: Boolean = false,
     val gpsError: String? = null,
     val snarkyVariant: Int = 0,
     val searchQuery: String = "",
@@ -43,6 +46,8 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     private val _uiState = MutableStateFlow(WeatherUiState())
     val uiState: StateFlow<WeatherUiState> = _uiState.asStateFlow()
 
+    private var refreshJob: Job? = null
+    private var gpsJob: Job? = null
     private var searchJob: Job? = null
 
     init {
@@ -61,47 +66,54 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshAll() {
+        refreshJob?.cancel()
         val loc = _uiState.value.activeLocation
         val nasaKey = _uiState.value.settings.nasaApiKey
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, gpsError = null) }
+        refreshJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
             try {
-                val forecastDef = async { runCatching { repo.fetchForecast(loc) } }
-                val alertsDef = async { runCatching { repo.fetchAlerts(loc) } }
-                val aqiDef = async { runCatching { repo.fetchAirQuality(loc) } }
-                val marineDef = async { runCatching { repo.fetchMarine(loc) } }
-                val spaceDef = async { runCatching { repo.fetchSpaceWeather() } }
-                val marsDef = async { runCatching { repo.fetchMarsWeather(nasaKey) } }
+                val forecastDef = async(Dispatchers.IO) { runCatching { repo.fetchForecast(loc) } }
+                val alertsDef = async(Dispatchers.IO) { runCatching { repo.fetchAlerts(loc) } }
+                val aqiDef = async(Dispatchers.IO) { runCatching { repo.fetchAirQuality(loc) } }
+                val marineDef = async(Dispatchers.IO) { runCatching { repo.fetchMarine(loc) } }
+                val spaceDef = async(Dispatchers.IO) { runCatching { repo.fetchSpaceWeather() } }
+                val marsDef = async(Dispatchers.IO) { runCatching { repo.fetchMarsWeather(nasaKey) } }
 
                 val forecastRes = forecastDef.await()
-                val alerts = alertsDef.await().getOrDefault(emptyList())
+                ensureActive()
+                _uiState.update { state ->
+                    val forecast = forecastRes.getOrElse { err ->
+                        state.snapshot.copy(errorMessage = err.message ?: "Unable to fetch forecast")
+                    }
+                    state.copy(snapshot = forecast.copy(
+                        alerts = state.snapshot.alerts,
+                        airQuality = state.snapshot.airQuality,
+                        marine = state.snapshot.marine
+                    ), isLoading = false)
+                }
+                val alerts = alertsDef.await()
+                ensureActive()
+                _uiState.update { state ->
+                    state.copy(
+                        snapshot = state.snapshot.copy(alerts = alerts.getOrDefault(emptyList())),
+                        alertsUnavailable = alerts.isFailure
+                    )
+                }
                 val aqi = aqiDef.await().getOrDefault(AirQuality())
                 val marine = marineDef.await().getOrDefault(MarineConditions(valid = true, available = false))
                 val space = spaceDef.await().getOrNull()
                 val mars = marsDef.await().getOrNull()
 
-                val baseSnap = forecastRes.getOrElse { err ->
-                    _uiState.value.snapshot.copy(
-                        location = loc,
-                        errorMessage = err.message ?: "Unable to fetch forecast"
-                    )
-                }
-                val mergedSnap = baseSnap.copy(
-                    alerts = alerts,
-                    airQuality = aqi,
-                    marine = marine,
-                    errorMessage = if (forecastRes.isSuccess) null else baseSnap.errorMessage
-                )
-
+                ensureActive()
                 _uiState.update { st ->
                     st.copy(
-                        snapshot = mergedSnap,
+                        snapshot = st.snapshot.copy(airQuality = aqi, marine = marine),
                         spaceWeather = space ?: st.spaceWeather,
-                        marsWeather = mars ?: st.marsWeather,
-                        isLoading = false
+                        marsWeather = if (st.settings.nasaApiKey == nasaKey) mars ?: st.marsWeather else st.marsWeather
                     )
                 }
             } catch (e: Exception) {
+                ensureActive()
                 _uiState.update { st ->
                     st.copy(
                         snapshot = st.snapshot.copy(errorMessage = e.message ?: "Network error"),
@@ -113,6 +125,8 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectLocation(location: SavedLocation) {
+        gpsJob?.cancel()
+        searchJob?.cancel()
         val currentList = _uiState.value.locations
         val updatedList = if (currentList.any { it.id == location.id }) {
             currentList.map { if (it.id == location.id) location else it }
@@ -126,6 +140,10 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                 locations = updatedList,
                 activeLocation = location,
                 snapshot = WeatherSnapshot(location),
+                isSearching = false,
+                isLocatingGps = false,
+                gpsError = null,
+                alertsUnavailable = false,
                 searchQuery = "",
                 searchResults = emptyList()
             )
@@ -145,17 +163,26 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         store.saveActiveLocationId(newActive.id)
         val changedActive = newActive.id != _uiState.value.activeLocation.id
         _uiState.update {
-            it.copy(locations = remaining, activeLocation = newActive)
+            if (changedActive) it.copy(
+                locations = remaining, activeLocation = newActive,
+                snapshot = WeatherSnapshot(newActive), alertsUnavailable = false
+            ) else it.copy(locations = remaining)
         }
         if (changedActive) refreshAll()
     }
 
+    fun locationPermissionDenied() {
+        _uiState.update { it.copy(gpsError = "Location permission denied. Search for a city or grant location access.") }
+    }
+
     fun useCurrentGpsLocation() {
-        viewModelScope.launch {
+        gpsJob?.cancel()
+        gpsJob = viewModelScope.launch {
             _uiState.update { it.copy(isLocatingGps = true, gpsError = null) }
             val loc = DeviceLocationHelper.getCurrentSavedLocation(getApplication())
+            ensureActive()
             if (loc != null) {
-                _uiState.update { it.copy(isLocatingGps = false) }
+                gpsJob = null
                 selectLocation(loc)
             } else {
                 _uiState.update {
@@ -179,6 +206,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(isSearching = true) }
             delay(320)
             val results = runCatching { repo.searchLocations(query) }.getOrDefault(emptyList())
+            ensureActive()
             _uiState.update { it.copy(searchResults = results, isSearching = false) }
         }
     }
@@ -195,7 +223,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
         if (oldKey != updated.nasaApiKey) {
             viewModelScope.launch {
                 val mars = runCatching { repo.fetchMarsWeather(updated.nasaApiKey) }.getOrNull()
-                if (mars != null) _uiState.update { it.copy(marsWeather = mars) }
+                if (mars != null && _uiState.value.settings.nasaApiKey == updated.nasaApiKey) _uiState.update { it.copy(marsWeather = mars) }
             }
         }
     }

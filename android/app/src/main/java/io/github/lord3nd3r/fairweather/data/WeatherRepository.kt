@@ -15,6 +15,7 @@ import java.util.concurrent.TimeUnit
 class WeatherRepository {
 
     private val client = OkHttpClient.Builder()
+        .callTimeout(25, TimeUnit.SECONDS)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
@@ -34,11 +35,12 @@ class WeatherRepository {
                 if (!resp.isSuccessful) {
                     throw IOException("HTTP ${resp.code} from ${resp.request.url.host}")
                 }
-                val body = resp.body?.string() ?: throw IOException("Empty response body")
-                if (body.length > 5 * 1024 * 1024) {
+                val body = resp.body ?: throw IOException("Empty response body")
+                val limit = 5L * 1024 * 1024
+                if (body.contentLength() > limit || body.source().request(limit + 1)) {
                     throw IOException("Response exceeds 5 MB limit")
                 }
-                body
+                body.string()
             }
         }
 
@@ -83,59 +85,55 @@ class WeatherRepository {
 
     suspend fun fetchAlerts(location: SavedLocation): List<WeatherAlert> {
         val provider = WeatherUtils.alertProviderForCountry(location.countryCode, location.country)
-        return try {
-            when (provider) {
-                AlertProvider.NWS -> {
-                    val lat = String.format(Locale.US, "%.4f", location.latitude)
-                    val lon = String.format(Locale.US, "%.4f", location.longitude)
-                    val url = "https://api.weather.gov/alerts/active?point=$lat,$lon"
-                    WeatherParsers.parseNwsAlerts(
-                        getString(url, mapOf("Accept" to "application/geo+json"))
-                    )
-                }
-                AlertProvider.ECCC -> {
-                    val lat = location.latitude
-                    val lon = location.longitude
-                    val delta = 0.35
-                    val bbox = String.format(
-                        Locale.US,
-                        "%.4f,%.4f,%.4f,%.4f",
-                        lon - delta, lat - delta, lon + delta, lat + delta
-                    )
-                    val url = "https://api.weather.gc.ca/collections/weather-alerts/items".toHttpUrl()
-                        .newBuilder()
-                        .addQueryParameter("bbox", bbox)
-                        .addQueryParameter("f", "json")
-                        .addQueryParameter("limit", "20")
-                        .build()
-                        .toString()
-                    WeatherParsers.parseEcccAlerts(getString(url))
-                }
-                AlertProvider.DWD -> {
-                    val lat = location.latitude
-                    val lon = location.longitude
-                    val delta = 0.35
-                    val bbox = String.format(
-                        Locale.US,
-                        "%.4f,%.4f,%.4f,%.4f,EPSG:4326",
-                        lat - delta, lon - delta, lat + delta, lon + delta
-                    )
-                    val url = "https://maps.dwd.de/geoserver/wfs".toHttpUrl().newBuilder()
-                        .addQueryParameter("service", "WFS")
-                        .addQueryParameter("version", "2.0.0")
-                        .addQueryParameter("request", "GetFeature")
-                        .addQueryParameter("typeNames", "dwd:Warnungen_Gemeinden")
-                        .addQueryParameter("outputFormat", "application/json")
-                        .addQueryParameter("bbox", bbox)
-                        .addQueryParameter("count", "20")
-                        .build()
-                        .toString()
-                    WeatherParsers.parseDwdAlerts(getString(url))
-                }
-                AlertProvider.NONE -> emptyList()
+        return when (provider) {
+            AlertProvider.NWS -> {
+                val lat = String.format(Locale.US, "%.4f", location.latitude)
+                val lon = String.format(Locale.US, "%.4f", location.longitude)
+                val url = "https://api.weather.gov/alerts/active?point=$lat,$lon"
+                WeatherParsers.parseNwsAlerts(
+                    getString(url, mapOf("Accept" to "application/geo+json"))
+                )
             }
-        } catch (_: Exception) {
-            emptyList()
+            AlertProvider.ECCC -> {
+                val lat = location.latitude
+                val lon = location.longitude
+                val delta = 0.35
+                val bbox = String.format(
+                    Locale.US,
+                    "%.4f,%.4f,%.4f,%.4f",
+                    lon - delta, lat - delta, lon + delta, lat + delta
+                )
+                val url = "https://api.weather.gc.ca/collections/weather-alerts/items".toHttpUrl()
+                    .newBuilder()
+                    .addQueryParameter("bbox", bbox)
+                    .addQueryParameter("f", "json")
+                    .addQueryParameter("limit", "20")
+                    .build()
+                    .toString()
+                WeatherParsers.parseEcccAlerts(getString(url))
+            }
+            AlertProvider.DWD -> {
+                val lat = location.latitude
+                val lon = location.longitude
+                val delta = 0.35
+                val bbox = String.format(
+                    Locale.US,
+                    "%.4f,%.4f,%.4f,%.4f,EPSG:4326",
+                    lat - delta, lon - delta, lat + delta, lon + delta
+                )
+                val url = "https://maps.dwd.de/geoserver/wfs".toHttpUrl().newBuilder()
+                    .addQueryParameter("service", "WFS")
+                    .addQueryParameter("version", "2.0.0")
+                    .addQueryParameter("request", "GetFeature")
+                    .addQueryParameter("typeNames", "dwd:Warnungen_Gemeinden")
+                    .addQueryParameter("outputFormat", "application/json")
+                    .addQueryParameter("bbox", bbox)
+                    .addQueryParameter("count", "20")
+                    .build()
+                    .toString()
+                WeatherParsers.parseDwdAlerts(getString(url))
+            }
+            AlertProvider.NONE -> emptyList()
         }
     }
 

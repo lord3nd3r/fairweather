@@ -117,6 +117,7 @@ fun SettingsSheet(
 
             OutlinedTextField(
                 value = nasaKeyDraft,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                 onValueChange = { nasaKeyDraft = it },
                 label = { Text("NASA API Key (optional, for Mars Weather)") },
                 placeholder = { Text("Leave blank to use DEMO_KEY") },

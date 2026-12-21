@@ -119,6 +119,7 @@ private val OVERLAY_CHIPS = listOf(
 fun RadarScreen(
     location: SavedLocation,
     isDarkTheme: Boolean,
+    refreshRequest: Int,
     modifier: Modifier = Modifier
 ) {
     var webView by remember { mutableStateOf<WebView?>(null) }
@@ -139,6 +140,10 @@ fun RadarScreen(
                 "hazards" to false
             )
         )
+    }
+
+    LaunchedEffect(refreshRequest) {
+        if (pageLoaded) webView?.evaluateJavascript("window.fwRefreshRadar();", null)
     }
 
     LaunchedEffect(location.id, location.latitude, location.longitude, pageLoaded) {
@@ -275,12 +280,13 @@ fun RadarScreen(
 
     // Refresh radar frames and fix sizing whenever the app returns to the foreground.
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, pageLoaded) {
+    DisposableEffect(lifecycleOwner) {
+        var paused = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     webView?.onResume()
-                    if (pageLoaded) {
+                    if (paused && pageLoaded) {
                         webView?.evaluateJavascript(
                             "window.fwInvalidateSize && window.fwInvalidateSize();" +
                                 "window.fwRefreshRadar && window.fwRefreshRadar();",
@@ -288,7 +294,10 @@ fun RadarScreen(
                         )
                     }
                 }
-                Lifecycle.Event.ON_PAUSE -> webView?.onPause()
+                Lifecycle.Event.ON_PAUSE -> {
+                    paused = true
+                    webView?.onPause()
+                }
                 else -> {}
             }
         }
@@ -309,6 +318,7 @@ fun RadarScreen(
                 val selected = enabledMap[chip.key] == true
                 FilterChip(
                     selected = selected,
+                    enabled = pageLoaded,
                     onClick = {
                         val next = !selected
                         enabledMap = enabledMap + (chip.key to next)
@@ -322,6 +332,7 @@ fun RadarScreen(
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = selected,
+                    enabled = pageLoaded,
                         borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                     )
                 )
@@ -360,6 +371,7 @@ fun RadarScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 IconButton(
+                    enabled = frameCount > 0,
                     onClick = { webView?.evaluateJavascript("window.fwTogglePlay();", null) }
                 ) {
                     Icon(
@@ -369,11 +381,13 @@ fun RadarScreen(
                     )
                 }
                 IconButton(
+                    enabled = frameCount > 1,
                     onClick = { webView?.evaluateJavascript("window.fwStepFrame(-1);", null) }
                 ) {
                     Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous frame")
                 }
                 IconButton(
+                    enabled = frameCount > 1,
                     onClick = { webView?.evaluateJavascript("window.fwStepFrame(1);", null) }
                 ) {
                     Icon(Icons.Rounded.SkipNext, contentDescription = "Next frame")

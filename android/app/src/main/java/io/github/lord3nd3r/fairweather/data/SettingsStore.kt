@@ -38,6 +38,10 @@ class SettingsStore(context: Context) {
             val list = mutableListOf<SavedLocation>()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
+                val lat = o.optDouble("latitude", Double.NaN)
+                val lon = o.optDouble("longitude", Double.NaN)
+                if (lat !in -90.0..90.0 || lon !in -180.0..180.0 ||
+                    o.optString("id").isBlank() || o.optString("name").isBlank()) continue
                 list += SavedLocation(
                     id = o.optString("id"),
                     name = o.optString("name"),
@@ -45,8 +49,8 @@ class SettingsStore(context: Context) {
                     country = o.optString("country"),
                     countryCode = o.optString("countryCode"),
                     timezone = o.optString("timezone"),
-                    latitude = o.optDouble("latitude"),
-                    longitude = o.optDouble("longitude"),
+                    latitude = lat,
+                    longitude = lon,
                     isCurrentGps = o.optBoolean("isCurrentGps", false)
                 )
             }

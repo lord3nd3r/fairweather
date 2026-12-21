@@ -53,6 +53,7 @@ fun FairweatherApp(vm: WeatherViewModel = viewModel()) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var currentTab by remember { mutableStateOf(MainTab.WEATHER) }
+    var radarRefresh by remember { mutableIntStateOf(0) }
     var showLocations by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
 
@@ -63,7 +64,8 @@ fun FairweatherApp(vm: WeatherViewModel = viewModel()) {
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
             vm.useCurrentGpsLocation()
-            showLocations = false
+        } else {
+            vm.locationPermissionDenied()
         }
     }
 
@@ -114,7 +116,9 @@ fun FairweatherApp(vm: WeatherViewModel = viewModel()) {
                         }
                     },
                     actions = {
-                        IconButton(onClick = { vm.refreshAll() }) {
+                        IconButton(onClick = {
+                            if (currentTab == MainTab.RADAR) radarRefresh++ else vm.refreshAll()
+                        }) {
                             Icon(Icons.Rounded.Refresh, contentDescription = "Refresh weather")
                         }
                         IconButton(onClick = { showSettings = true }) {
@@ -152,7 +156,8 @@ fun FairweatherApp(vm: WeatherViewModel = viewModel()) {
                     )
                     MainTab.RADAR -> RadarScreen(
                         location = state.activeLocation,
-                        isDarkTheme = isDark
+                        isDarkTheme = isDark,
+                        refreshRequest = radarRefresh
                     )
                     MainTab.EXTRAS -> ExtrasScreen(state = state)
                     MainTab.SPACE -> SpaceScreen(
@@ -163,6 +168,11 @@ fun FairweatherApp(vm: WeatherViewModel = viewModel()) {
             }
         }
 
+        LaunchedEffect(state.isLocatingGps, state.gpsError) {
+            if (!state.isLocatingGps && state.gpsError == null && state.activeLocation.isCurrentGps) {
+                showLocations = false
+            }
+        }
         if (showLocations) {
             LocationsSheet(
                 state = state,
@@ -173,7 +183,6 @@ fun FairweatherApp(vm: WeatherViewModel = viewModel()) {
                 onUseCurrentGps = {
                     if (DeviceLocationHelper.hasLocationPermission(context)) {
                         vm.useCurrentGpsLocation()
-                        showLocations = false
                     } else {
                         locationPermissionLauncher.launch(
                             arrayOf(

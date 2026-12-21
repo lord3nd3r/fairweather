@@ -17,7 +17,7 @@ object WeatherParsers {
             val name = obj.optString("name", "").trim()
             val lat = obj.optDouble("latitude", Double.NaN)
             val lon = obj.optDouble("longitude", Double.NaN)
-            if (name.isBlank() || !lat.isFinite() || !lon.isFinite()) continue
+            if (name.isBlank() || lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
             val admin1 = obj.optString("admin1", "").trim()
             val country = obj.optString("country", "").trim()
             val countryCode = obj.optString("country_code", "").trim().uppercase(Locale.US)
@@ -42,6 +42,9 @@ object WeatherParsers {
     fun parseForecastResponse(json: String, location: SavedLocation): WeatherSnapshot {
         val root = JSONObject(json)
         val curObj = root.optJSONObject("current")
+        require(curObj != null && curObj.optDouble("temperature_2m", Double.NaN).isFinite()) {
+            "Current temperature unavailable"
+        }
         val hourlyObj = root.optJSONObject("hourly")
         val dailyObj = root.optJSONObject("daily")
 
@@ -99,41 +102,39 @@ object WeatherParsers {
             }
         }
 
-        val currentTime = curObj?.optString("time", "") ?: ""
-        val currentHourIdx = hourlyList.indexOfFirst { it.timeIso >= currentTime }.coerceAtLeast(0)
+        val currentTime = curObj.optString("time", "")
+        // Both timestamps are in the selected city's local time.
+        val currentHour = currentTime.take(13)
+        val currentHourIdx = hourlyList.indexOfFirst { it.timeIso >= currentHour }
+            .let { if (it < 0) hourlyList.size else it }
         val trimmedHourly = hourlyList.drop(currentHourIdx).take(48)
 
         val hourlyUvs = hourlyObj?.optJSONArray("uv_index")
         val hourlyVis = hourlyObj?.optJSONArray("visibility")
-        val curUv = curObj?.optDouble("uv_index", Double.NaN)
-            ?.takeIf { it.isFinite() }
+        val curUv = curObj.optDouble("uv_index", Double.NaN)
+            .takeIf { it.isFinite() }
             ?: hourlyUvs?.optDouble(currentHourIdx, 0.0)
             ?: dailyList.firstOrNull()?.uvIndexMax
             ?: 0.0
         val curVis = hourlyVis?.optDouble(currentHourIdx, 16000.0) ?: 16000.0
 
-        val current = if (curObj != null) {
-            CurrentConditions(
-                valid = true,
-                observedAtIso = currentTime,
-                temperatureC = curObj.optDouble("temperature_2m", 0.0),
-                apparentTempC = curObj.optDouble("apparent_temperature", 0.0),
-                humidityPercent = curObj.optInt("relative_humidity_2m", 0),
-                precipitationMm = curObj.optDouble("precipitation", 0.0),
-                weatherCode = curObj.optInt("weather_code", -1),
-                cloudCoverPercent = curObj.optInt("cloud_cover", 0),
-                pressureHpa = curObj.optDouble("pressure_msl", 1013.25),
-                windSpeedKmh = curObj.optDouble("wind_speed_10m", 0.0),
-                windDirectionDeg = curObj.optInt("wind_direction_10m", 0),
-                windGustsKmh = curObj.optDouble("wind_gusts_10m", 0.0),
-                uvIndex = curUv,
-                visibilityMeters = curVis,
-                isDay = curObj.optInt("is_day", 1) == 1
-            )
-        } else {
-            CurrentConditions(valid = false)
-        }
-
+        val current = CurrentConditions(
+            valid = true,
+            observedAtIso = currentTime,
+            temperatureC = curObj.optDouble("temperature_2m", 0.0),
+            apparentTempC = curObj.optDouble("apparent_temperature", 0.0),
+            humidityPercent = curObj.optInt("relative_humidity_2m", 0),
+            precipitationMm = curObj.optDouble("precipitation", 0.0),
+            weatherCode = curObj.optInt("weather_code", -1),
+            cloudCoverPercent = curObj.optInt("cloud_cover", 0),
+            pressureHpa = curObj.optDouble("pressure_msl", 1013.25),
+            windSpeedKmh = curObj.optDouble("wind_speed_10m", 0.0),
+            windDirectionDeg = curObj.optInt("wind_direction_10m", 0),
+            windGustsKmh = curObj.optDouble("wind_gusts_10m", 0.0),
+            uvIndex = curUv,
+            visibilityMeters = curVis,
+            isDay = curObj.optInt("is_day", 1) == 1
+        )
         val tz = root.optString("timezone", location.timezone)
         return WeatherSnapshot(
             location = location.copy(timezone = tz),
@@ -146,7 +147,7 @@ object WeatherParsers {
 
     fun parseNwsAlerts(json: String): List<WeatherAlert> {
         val root = JSONObject(json)
-        val features = root.optJSONArray("features") ?: return emptyList()
+        val features = root.getJSONArray("features")
         val out = mutableListOf<WeatherAlert>()
         for (i in 0 until features.length()) {
             val f = features.optJSONObject(i) ?: continue
@@ -171,7 +172,7 @@ object WeatherParsers {
 
     fun parseEcccAlerts(json: String): List<WeatherAlert> {
         val root = JSONObject(json)
-        val features = root.optJSONArray("features") ?: return emptyList()
+        val features = root.getJSONArray("features")
         val out = mutableListOf<WeatherAlert>()
         for (i in 0 until features.length()) {
             val f = features.optJSONObject(i) ?: continue
@@ -200,7 +201,7 @@ object WeatherParsers {
 
     fun parseDwdAlerts(json: String): List<WeatherAlert> {
         val root = JSONObject(json)
-        val features = root.optJSONArray("features") ?: return emptyList()
+        val features = root.getJSONArray("features")
         val out = mutableListOf<WeatherAlert>()
         for (i in 0 until features.length()) {
             val f = features.optJSONObject(i) ?: continue
@@ -349,6 +350,9 @@ object WeatherParsers {
     fun parseGitHubRelease(json: String, currentVersion: String): UpdateCheckResult {
         val root = JSONObject(json)
         val tagName = root.optString("tag_name", "").trim()
+        require(Regex("""[vV]?\d+\.\d+\.\d+""").matches(tagName) &&
+            !root.optBoolean("prerelease") && !root.optBoolean("draft")) { "Invalid release metadata" }
+        val releases = "https://github.com/lord3nd3r/fairweather/releases"
         val htmlUrl = root.optString("html_url", "https://github.com/lord3nd3r/fairweather/releases")
         val body = root.optString("body", "").trim()
         val assets = root.optJSONArray("assets")
@@ -358,13 +362,13 @@ object WeatherParsers {
                 val asset = assets.optJSONObject(i) ?: continue
                 val name = asset.optString("name", "")
                 val dl = asset.optString("browser_download_url", "")
-                if (name.endsWith(".apk", ignoreCase = true) && dl.startsWith("https://")) {
+                if (Regex("""[A-Za-z0-9_.-]+\.apk""").matches(name) && dl == "$releases/download/$tagName/$name") {
                     apkUrl = dl
                     break
                 }
             }
         }
-        val safeReleaseUrl = if (htmlUrl.startsWith("https://github.com/lord3nd3r/fairweather/releases")) {
+        val safeReleaseUrl = if (htmlUrl == "$releases/tag/$tagName") {
             htmlUrl
         } else {
             "https://github.com/lord3nd3r/fairweather/releases"

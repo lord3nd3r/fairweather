@@ -58,8 +58,12 @@
 <div id="map"></div>
 <script>
   const params = new URLSearchParams(window.location.search);
-  let centerLat = parseFloat(params.get("lat")) || 47.6062;
-  let centerLon = parseFloat(params.get("lon")) || -122.3321;
+  function coordinate(key, limit, fallback) {
+    const value = parseFloat(params.get(key));
+    return Number.isFinite(value) && Math.abs(value) <= limit ? value : fallback;
+  }
+  let centerLat = coordinate("lat", 90, 47.6062);
+  let centerLon = coordinate("lon", 180, -122.3321);
   let countryCode = (params.get("cc") || "").toUpperCase();
   let darkMode = params.get("dark") !== "0";
 
@@ -143,7 +147,7 @@
     let errors = 0;
     group.fwBase.on("tileerror", () => {
       errors++;
-      if (errors >= 4) useFallback(group);
+      if (errors === 4) setTimeout(() => { errors = 0; useFallback(group); }, 0);
     });
   }
   watchBaseErrors(darkTiles);
@@ -187,174 +191,138 @@
     return conus || alaska || hawaii || puertoRico;
   }
 
-  function defaultSourceFor(lat, lon, cc) {
-    return "rainviewer";
-  }
-
   function canUseNexrad() {
     return countryCode === "US" || (!countryCode && inUsRadarBounds(centerLat, centerLon));
   }
 
-  let radarSource = defaultSourceFor(centerLat, centerLon, countryCode);
+  let radarSource = "rainviewer";
   let radarEnabled = true;
   let playing = false;
   let playTimer = null;
   let frameIndex = 0;
-  let nexradFellBack = false;
-
-  // NEXRAD layers (created lazily, cache-busted on refresh)
-  let nexradLayers = [];
-  let nexradStamp = Date.now();
-  let nexradErrors = 0;
-
-  // RainViewer state
-  let rvHost = "https://tilecache.rainviewer.com";
-  let rvFrames = [];
-  let rvLayers = [];
-  let rvPastCount = 0;
-  let rvLoaded = false;
-  let rvLoading = false;
-
-  function frameCount() {
-    return radarSource === "nexrad" ? nexradLayers.length : rvFrames.length;
-  }
+  let frames = [];
+  let activeLayer = null;
+  let radarStatus = "Loading radar…";
+  let tileTimer = null;
+  let pendingManifest = null;
 
   function formatFrameTime(unixSec) {
     const d = new Date(unixSec * 1000);
     return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   }
 
-  function currentLabel() {
-    const n = frameCount();
-    if (!n) return radarSource === "nexrad" ? "NEXRAD · Live" : (rvLoading ? "Loading radar…" : "Radar unavailable");
-    if (radarSource === "nexrad") return IEM_FRAMES[frameIndex].label;
-    const f = rvFrames[frameIndex];
-    const suffix = frameIndex >= rvPastCount && rvPastCount > 0 ? " (Forecast)" : "";
-    return "RainViewer · " + formatFrameTime(f.time) + suffix;
-  }
-
   function reportStatus() {
     notifyHost("radar_status", {
-      label: currentLabel(),
-      count: frameCount(),
-      index: frameIndex,
-      playing: playing,
-      source: radarSource
+      label: radarEnabled ? radarStatus : "Radar off",
+      count: radarEnabled ? frames.length : 0,
+      index: frameIndex, playing, source: radarSource
     });
   }
 
-  function hideAllRadarLayers() {
-    nexradLayers.forEach(l => { if (map.hasLayer(l)) map.removeLayer(l); });
-    rvLayers.forEach(l => l.setOpacity(0));
+  function detachFrame() {
+    clearTimeout(tileTimer);
+    const previous = activeLayer;
+    activeLayer = null;
+    if (previous) map.removeLayer(previous);
   }
 
-  function buildNexradLayers() {
-    nexradLayers.forEach(l => map.removeLayer(l));
-    nexradErrors = 0;
-    nexradLayers = IEM_FRAMES.map(f => {
-      const layer = L.tileLayer(
-        "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/" + f.layer + "/{z}/{x}/{y}.png?t=" + nexradStamp,
-        { opacity: 0.72, pane: "fwWeather", maxNativeZoom: 12, maxZoom: 18, attribution: "NEXRAD via Iowa Environmental Mesonet" }
-      );
-      layer.on("tileerror", () => {
-        nexradErrors++;
-        if (nexradErrors >= 6 && radarSource === "nexrad" && !nexradFellBack) {
-          nexradFellBack = true;
-          radarSource = "rainviewer";
-          stopPlayback();
-          hideAllRadarLayers();
-          loadRainViewer(true);
-        }
-      });
-      return layer;
-    });
-  }
-
-  async function loadRainViewer(showWhenReady) {
-    if (rvLoading) return;
-    rvLoading = true;
-    if (showWhenReady) reportStatus();
-    try {
-      const resp = await fetch("https://api.rainviewer.com/public/weather-maps.json", { cache: "no-store" });
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      const data = await resp.json();
-      rvHost = data.host || rvHost;
-      const past = (data.radar && data.radar.past) || [];
-      const nowcast = (data.radar && data.radar.nowcast) || [];
-      rvPastCount = past.length;
-      rvFrames = past.concat(nowcast);
-      rvLayers.forEach(l => map.removeLayer(l));
-      rvLayers = rvFrames.map(f => {
-        const layer = L.tileLayer(rvHost + f.path + "/256/{z}/{x}/{y}/2/1_1.png", {
-          opacity: 0,
-          pane: "fwWeather",
-          maxNativeZoom: 7,
-          maxZoom: 18,
-          attribution: "RainViewer"
-        });
-        layer.on("tileerror", () => {
-          rvErrors++;
-          if (rvErrors >= 6) fallBackToNexrad();
-        });
-        layer.on("tileload", () => { rvTilesLoaded++; });
-        return layer;
-      });
-      rvLoaded = rvFrames.length > 0;
-      rvLoading = false;
-      if (radarSource === "rainviewer") {
-        frameIndex = Math.max(0, rvPastCount - 1);
-        showFrame(frameIndex);
-      }
-    } catch (e) {
-      rvLoading = false;
-      if (radarSource === "rainviewer") {
-        if (canUseNexrad()) { fallBackToNexrad(); return; }
-        notifyHost("radar_status", { label: "Radar unavailable", count: 0, index: 0, playing: false, source: radarSource });
-      }
+  function radarFailed() {
+    stopPlayback();
+    detachFrame();
+    frameIndex = 0;
+    frames = [];
+    if (radarSource === "rainviewer" && canUseNexrad()) {
+      radarSource = "nexrad";
+      const stamp = Date.now();
+      frames = IEM_FRAMES.map(f => ({
+        label: f.label,
+        url: "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/" + f.layer + "/{z}/{x}/{y}.png?t=" + stamp
+      }));
+      showFrame(frames.length - 1);
+    } else {
+      radarStatus = "Radar unavailable";
+      reportStatus();
     }
   }
 
-  let rvErrors = 0;
-  let rvTilesLoaded = 0;
-  let rvFellBack = false;
-  function fallBackToNexrad() {
-    if (rvFellBack || radarSource !== "rainviewer" || !canUseNexrad()) return;
-    rvFellBack = true;
+  async function refreshRadar() {
+    if (pendingManifest) pendingManifest.abort();
     stopPlayback();
-    hideAllRadarLayers();
-    radarSource = "nexrad";
-    nexradFellBack = true; // do not bounce back to the failed RainViewer
-    nexradStamp = Date.now();
-    buildNexradLayers();
-    frameIndex = nexradLayers.length - 1;
-    showFrame(frameIndex);
+    detachFrame();
+    radarSource = "rainviewer";
+    frames = [];
+    frameIndex = 0;
+    radarStatus = "Loading radar…";
+    reportStatus();
+    if (!radarEnabled) return;
+
+    const request = new AbortController();
+    pendingManifest = request;
+    const timeout = setTimeout(() => request.abort(), 12000);
+    try {
+      const resp = await fetch("https://api.rainviewer.com/public/weather-maps.json",
+        { cache: "no-store", signal: request.signal });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const data = await resp.json();
+      if (pendingManifest !== request) return;
+      const host = (data.host || "https://tilecache.rainviewer.com").replace(/\/$/, "");
+      if (host !== "https://tilecache.rainviewer.com") throw new Error("Unexpected radar host");
+      const past = data.radar.past || [];
+      const nowcast = data.radar.nowcast || [];
+      frames = past.concat(nowcast).map((f, i) => {
+        if (!/^\/v2\/radar\/[a-zA-Z0-9_-]+$/.test(f.path) || !Number.isFinite(f.time))
+          throw new Error("Invalid radar frame");
+        return {
+          label: "RainViewer · " + formatFrameTime(f.time) + (i >= past.length ? " (Forecast)" : ""),
+          url: host + f.path + "/256/{z}/{x}/{y}/2/1_1.png"
+        };
+      });
+      if (!frames.length) throw new Error("Empty radar manifest");
+      showFrame(Math.max(0, past.length - 1));
+    } catch (e) {
+      if (pendingManifest === request) radarFailed();
+    } finally {
+      clearTimeout(timeout);
+      if (pendingManifest === request) pendingManifest = null;
+    }
   }
 
   function showFrame(idx) {
-    const n = frameCount();
-    if (!n) { reportStatus(); return; }
-    frameIndex = ((idx % n) + n) % n;
-    if (radarSource === "nexrad") {
-      rvLayers.forEach(l => l.setOpacity(0));
-      nexradLayers.forEach((l, i) => {
-        if (radarEnabled && i === frameIndex) {
-          if (!map.hasLayer(l)) l.addTo(map);
-        } else if (map.hasLayer(l)) {
-          map.removeLayer(l);
-        }
-      });
-    } else {
-      nexradLayers.forEach(l => { if (map.hasLayer(l)) map.removeLayer(l); });
-      rvLayers.forEach((l, i) => {
-        if (radarEnabled && i === frameIndex) {
-          if (!map.hasLayer(l)) l.addTo(map);
-          l.setOpacity(0.68);
-        } else {
-          l.setOpacity(0);
-        }
-      });
-    }
-    reportStatus();
+    if (!radarEnabled || !frames.length) return;
+    detachFrame();
+    frameIndex = ((idx % frames.length) + frames.length) % frames.length;
+    const frame = frames[frameIndex];
+    const layer = L.tileLayer(frame.url, {
+      opacity: radarSource === "nexrad" ? 0.72 : 0.68,
+      pane: "fwWeather", maxNativeZoom: radarSource === "nexrad" ? 12 : 7, maxZoom: 18,
+      attribution: radarSource === "nexrad" ? "NEXRAD via Iowa Environmental Mesonet" : "RainViewer"
+    });
+    activeLayer = layer;
+    // Leaflet fires load even when every tile failed. Count decoded images for this batch.
+    let loaded = 0;
+    layer.on("loading", () => {
+      if (activeLayer !== layer) return;
+      loaded = 0;
+      radarStatus = "Loading radar…";
+      reportStatus();
+      clearTimeout(tileTimer);
+      tileTimer = setTimeout(() => {
+        if (activeLayer === layer && !loaded) radarFailed();
+      }, 12000);
+    });
+    layer.on("tileload", () => {
+      if (activeLayer !== layer || ++loaded !== 1) return;
+      clearTimeout(tileTimer);
+      radarStatus = frame.label;
+      reportStatus();
+    });
+    layer.on("load", () => {
+      // Leaflet still accesses its map after dispatching load.
+      if (!loaded) setTimeout(() => {
+        if (activeLayer === layer && !loaded) radarFailed();
+      }, 0);
+    });
+    layer.addTo(map);
   }
 
   function stopPlayback() {
@@ -363,13 +331,12 @@
   }
 
   window.fwTogglePlay = function() {
-    if (!frameCount()) return;
+    if (!frames.length || !radarEnabled) return;
     if (playing) {
       stopPlayback();
     } else {
-      if (!radarEnabled) window.fwSetOverlay("radar", true);
       playing = true;
-      playTimer = setInterval(() => showFrame(frameIndex + 1), 700);
+      playTimer = setInterval(() => { if (activeLayer && !activeLayer.isLoading()) showFrame(frameIndex + 1); }, 700);
     }
     reportStatus();
   };
@@ -384,42 +351,10 @@
     showFrame(index);
   };
 
-  // Switch radar source manually ("nexrad" or "rainviewer") or re-evaluate ("auto").
-  window.fwSetRadarSource = function(src) {
-    stopPlayback();
-    hideAllRadarLayers();
-    radarSource = (src === "nexrad" || src === "rainviewer") ? src : defaultSourceFor(centerLat, centerLon, countryCode);
-    if (radarSource === "nexrad") {
-      nexradFellBack = false;
-      nexradStamp = Date.now();
-      buildNexradLayers();
-      frameIndex = nexradLayers.length - 1;
-      showFrame(frameIndex);
-    } else if (rvLoaded) {
-      frameIndex = Math.max(0, rvPastCount - 1);
-      showFrame(frameIndex);
-    } else {
-      loadRainViewer(true);
-    }
-  };
-
-  // Refresh radar frames (called when the Radar tab becomes visible again).
   window.fwRefreshRadar = function() {
-    if (radarSource === "nexrad") {
-      nexradStamp = Date.now();
-      buildNexradLayers();
-      showFrame(Math.min(frameIndex, nexradLayers.length - 1));
-    } else {
-      rvErrors = 0;
-      loadRainViewer(true);
-    }
+    refreshRadar();
     invalidateSoon();
   };
-
-  function utcDateYesterday() {
-    const d = new Date(Date.now() - 86400000);
-    return d.toISOString().slice(0, 10);
-  }
 
   // Overlay layers
   const overlays = {
@@ -569,13 +504,30 @@
     }
   }
 
+  // Panning changes the zone selection, but the national feed is identical.
+  let alertsFeed = null;
+  let alertsExpiry = 0;
+  function currentAlerts() {
+    if (!alertsFeed || Date.now() >= alertsExpiry) {
+      alertsExpiry = Infinity;
+      alertsFeed = fetchAlertsJson(0).then(data => {
+        alertsExpiry = Date.now() + 60000;
+        return data;
+      }).catch(error => {
+        alertsFeed = null;
+        throw error;
+      });
+    }
+    return alertsFeed;
+  }
+
   async function loadAlertsOverlay() {
     const requestId = ++alertsRequestId;
     // Build into a fresh group and swap it in only on success, so a failed refresh keeps
     // the alerts that are already drawn.
     const next = L.layerGroup();
     try {
-      const data = await fetchAlertsJson(0);
+      const data = await currentAlerts();
       if (requestId !== alertsRequestId) return;
       const features = (data && data.features) || [];
       const view = map.getBounds().pad(0.35);
@@ -602,6 +554,7 @@
       // does not download hundreds of zone shapes from across the country.
       const zoneUrls = Object.keys(zoneToAlerts).filter(u => prefixMayIntersect(u.split("/").pop().slice(0, 2), view));
       await mapWithLimit(zoneUrls, 4, async (url) => {
+        if (requestId !== alertsRequestId) return;
         const geom = await fetchZoneGeometry(url);
         if (!geom || requestId !== alertsRequestId) return;
         const b = geometryBounds(geom);
@@ -679,25 +632,24 @@
     enabledOverlays[key] = !!enabled;
     if (key === "radar") {
       radarEnabled = !!enabled;
-      if (!radarEnabled) stopPlayback();
-      showFrame(frameIndex);
+      refreshRadar();
     } else if (key === "alerts") {
       if (enabled) { overlays.alerts.addTo(map); loadAlertsOverlay(); }
-      else { map.removeLayer(overlays.alerts); }
+      else { ++alertsRequestId; map.removeLayer(overlays.alerts); }
     } else if (key === "gibsIr") {
       if (overlays.gibsIr) map.removeLayer(overlays.gibsIr);
       if (enabled) {
-        overlays.gibsIr = buildGibsLayer(gibsIrLayerForLon(centerLon), utcDateYesterday(), 6).addTo(map);
+        overlays.gibsIr = buildGibsLayer(gibsIrLayerForLon(centerLon), "default", 6).addTo(map);
       }
     } else if (key === "gibsImerg") {
       if (overlays.gibsImerg) map.removeLayer(overlays.gibsImerg);
       if (enabled) {
-        overlays.gibsImerg = buildGibsLayer("IMERG_Precipitation_Rate", utcDateYesterday(), 6).addTo(map);
+        overlays.gibsImerg = buildGibsLayer("IMERG_Precipitation_Rate", "default", 6).addTo(map);
       }
     } else if (key === "gibsSnow") {
       if (overlays.gibsSnow) map.removeLayer(overlays.gibsSnow);
       if (enabled) {
-        overlays.gibsSnow = buildGibsLayer("MODIS_Terra_NDSI_Snow_Cover", utcDateYesterday(), 8).addTo(map);
+        overlays.gibsSnow = buildGibsLayer("MODIS_Terra_NDSI_Snow_Cover", "default", 8).addTo(map);
       }
     } else if (key === "aurora") {
       if (enabled) { overlays.aurora.addTo(map); loadAuroraOverlay(); }
@@ -709,6 +661,7 @@
   };
 
   window.fwSetLocation = function(lat, lon, name, cc) {
+    const changed = lat !== centerLat || lon !== centerLon || (cc || "").toUpperCase() !== countryCode;
     centerLat = lat;
     centerLon = lon;
     if (typeof cc === "string") countryCode = cc.toUpperCase();
@@ -716,7 +669,10 @@
     if (name) locationMarker.bindPopup("<b>" + escapeHtml(name) + "</b>");
     map.setView([lat, lon], 7, { animate: true });
     if (enabledOverlays.alerts) loadAlertsOverlay();
-    window.fwSetRadarSource("auto");
+    if (changed) {
+      if (enabledOverlays.gibsIr) window.fwSetOverlay("gibsIr", true);
+      refreshRadar();
+    }
     invalidateSoon();
   };
 
@@ -742,14 +698,7 @@
 
   window.fwInvalidateSize = invalidateSoon;
 
-  // Initial radar load: show status immediately, no external manifest needed for NEXRAD.
-  buildNexradLayers();
-  if (radarSource === "nexrad") {
-    frameIndex = nexradLayers.length - 1;
-    showFrame(frameIndex);
-  } else {
-    loadRainViewer(true);
-  }
+  refreshRadar();
 </script>
 </body>
 </html>

@@ -56,7 +56,7 @@ fun WeatherScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (snap.errorMessage != null && !snap.current.valid) {
+            if (snap.errorMessage != null) {
                 item {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
@@ -72,7 +72,7 @@ fun WeatherScreen(
                         ) {
                             Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = MaterialTheme.colorScheme.error)
                             Text(
-                                text = snap.errorMessage,
+                                text = if (snap.current.valid) "Showing previous forecast. ${snap.errorMessage}" else snap.errorMessage,
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.weight(1f)
                             )
@@ -80,6 +80,10 @@ fun WeatherScreen(
                         }
                     }
                 }
+            }
+
+            if (state.alertsUnavailable) {
+                item { Text("Weather alerts unavailable. Try refreshing.", color = MaterialTheme.colorScheme.error) }
             }
 
             // Active Weather Alerts
@@ -90,7 +94,7 @@ fun WeatherScreen(
             }
 
             // Hero Current Conditions Card
-            item {
+            if (snap.current.valid || snap.errorMessage == null) item {
                 HeroWeatherCard(
                     snapshot = snap,
                     settings = settings
