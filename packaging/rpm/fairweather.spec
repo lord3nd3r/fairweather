@@ -1,5 +1,5 @@
 Name:           fairweather
-Version:        1.2.0
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        Native desktop weather client with interactive radar map and storm trackers
 License:        MIT
@@ -42,6 +42,9 @@ cp %{_sourcedir}/fairweather-%{version}/README.md ./README.md
 %{_datadir}/metainfo/io.github.fairweather.Fairweather.metainfo.xml
 
 %changelog
+* Mon Dec 21 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.1-1
+- Fix the Android app radar map (release JS bridge, bundled Leaflet, NEXRAD radar for US locations).
+
 * Mon Dec 21 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.0-1
 - Add the native Android app, published as a directly installable APK on GitHub Releases.
 

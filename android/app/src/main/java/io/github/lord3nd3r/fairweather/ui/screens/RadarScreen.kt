@@ -1,10 +1,19 @@
 package io.github.lord3nd3r.fairweather.ui.screens
 
 import android.annotation.SuppressLint
+import android.net.Uri
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -39,6 +48,50 @@ class RadarJsBridge(
             }
         }
     }
+}
+
+/**
+ * Serves bundled APK assets (radar_map.html, leaflet/leaflet.js, leaflet/leaflet.css, images)
+ * from the genuine HTTPS origin https://appassets.androidplatform.net so the map page is not a
+ * file:// origin and normal HTTPS tile/API requests work. No extra dependencies required.
+ */
+private object RadarAssetServer {
+    const val HOST = "appassets.androidplatform.net"
+    private const val PREFIX = "/assets/"
+
+    fun pageUrl(lat: Double, lon: Double, countryCode: String, dark: Boolean): String {
+        val cc = Uri.encode(countryCode.uppercase())
+        return "https://$HOST/assets/radar_map.html?lat=$lat&lon=$lon&cc=$cc&dark=" + (if (dark) "1" else "0")
+    }
+
+    fun intercept(context: android.content.Context, request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url ?: return null
+        if (!url.host.equals(HOST, ignoreCase = true)) return null
+        if (!url.scheme.equals("https", ignoreCase = true)) return notFound()
+        val path = url.path ?: return notFound()
+        if (!path.startsWith(PREFIX)) return notFound()
+        val assetPath = path.removePrefix(PREFIX)
+        if (assetPath.isEmpty() || assetPath.contains("..")) return notFound()
+        val mime = when (assetPath.substringAfterLast('.', "").lowercase()) {
+            "html", "htm" -> "text/html"
+            "css" -> "text/css"
+            "js", "mjs" -> "application/javascript"
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "svg" -> "image/svg+xml"
+            "json" -> "application/json"
+            else -> "application/octet-stream"
+        }
+        val encoding = if (mime.startsWith("image/")) null else "utf-8"
+        return try {
+            WebResourceResponse(mime, encoding, context.assets.open(assetPath))
+        } catch (_: Exception) {
+            notFound()
+        }
+    }
+
+    private fun notFound(): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArray(0).inputStream())
 }
 
 private data class RadarOverlayChip(
@@ -85,9 +138,11 @@ fun RadarScreen(
 
     LaunchedEffect(location.id, location.latitude, location.longitude, pageLoaded) {
         if (pageLoaded) {
-            val safeName = location.displayName().replace("'", "\'")
+            // JSONObject.quote produces a safely escaped, double-quoted JS string literal.
+            val quotedName = JSONObject.quote(location.displayName())
+            val quotedCc = JSONObject.quote(location.countryCode)
             webView?.evaluateJavascript(
-                "window.fwSetLocation(${location.latitude}, ${location.longitude}, '$safeName');",
+                "window.fwSetLocation(${location.latitude}, ${location.longitude}, $quotedName, $quotedCc);",
                 null
             )
         }
@@ -108,6 +163,19 @@ fun RadarScreen(
                     settings.domStorageEnabled = true
                     settings.cacheMode = WebSettings.LOAD_DEFAULT
                     settings.builtInZoomControls = false
+                    settings.loadsImagesAutomatically = true
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
+                            if (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                Log.w("FairweatherRadar", "JS: " + consoleMessage.message())
+                            }
+                            return true
+                        }
+                    }
                     addJavascriptInterface(
                         RadarJsBridge { label, count, idx, playing ->
                             post {
@@ -120,21 +188,47 @@ fun RadarScreen(
                         "FairweatherBridge"
                     )
                     webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView,
+                            request: WebResourceRequest
+                        ): WebResourceResponse? = RadarAssetServer.intercept(view.context, request)
+
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView,
+                            request: WebResourceRequest
+                        ): Boolean {
+                            // Keep navigation inside the bundled map page.
+                            return request.url.host != RadarAssetServer.HOST
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             pageLoaded = true
+                            view?.evaluateJavascript("window.fwInvalidateSize && window.fwInvalidateSize();", null)
                         }
                     }
-                    val darkFlag = if (isDarkTheme) "1" else "0"
-                    loadUrl(
-                        "file:///android_asset/radar_map.html?lat=${location.latitude}&lon=${location.longitude}&dark=$darkFlag"
-                    )
+                    loadUrl(RadarAssetServer.pageUrl(location.latitude, location.longitude, location.countryCode, isDarkTheme))
                     webView = this
                 }
+            },
+            update = { view ->
+                view.evaluateJavascript("window.fwInvalidateSize && window.fwInvalidateSize();", null)
             },
             onRelease = { view ->
                 view.destroy()
             }
         )
+
+    // Refresh radar frames and fix sizing whenever the app returns to the foreground.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, pageLoaded) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && pageLoaded) {
+                webView?.evaluateJavascript("window.fwRefreshRadar && window.fwRefreshRadar();", null)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
         // Floating Overlay Chips at Top
         Row(
@@ -220,7 +314,7 @@ fun RadarScreen(
                 }
                 Column(modifier = Modifier.weight(1f).padding(start = 6.dp)) {
                     Text(
-                        text = frameLabel.ifBlank { "RainViewer Radar" },
+                        text = frameLabel.ifBlank { "Radar" },
                         style = MaterialTheme.typography.labelMedium
                     )
                     if (frameCount > 1) {

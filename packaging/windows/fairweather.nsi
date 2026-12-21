@@ -1,7 +1,7 @@
 !include "MUI2.nsh"
 
-Name "Fairweather 1.2.0"
-OutFile "..\..\Fairweather-1.2.0-windows-x64-setup.exe"
+Name "Fairweather 1.2.1"
+OutFile "..\..\Fairweather-1.2.1-windows-x64-setup.exe"
 InstallDir "$PROGRAMFILES64\Fairweather"
 RequestExecutionLevel admin
 

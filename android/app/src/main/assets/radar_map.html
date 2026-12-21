@@ -4,8 +4,8 @@
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
 <title>Fairweather Radar</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="leaflet/leaflet.css"/>
+<script src="leaflet/leaflet.js"></script>
 <style>
   html, body, #map {
     margin: 0; padding: 0; width: 100%; height: 100%;
@@ -27,6 +27,8 @@
     border-radius: 12px;
   }
   .leaflet-popup-tip { background: #162033; }
+  .leaflet-container { background: #0d1422; }
+  body.light .leaflet-container { background: #e8eef6; }
 </style>
 </head>
 <body>
@@ -35,7 +37,20 @@
   const params = new URLSearchParams(window.location.search);
   let centerLat = parseFloat(params.get("lat")) || 47.6062;
   let centerLon = parseFloat(params.get("lon")) || -122.3321;
+  let countryCode = (params.get("cc") || "").toUpperCase();
   let darkMode = params.get("dark") !== "0";
+
+  function notifyHost(event, payload) {
+    try {
+      if (window.FairweatherBridge && window.FairweatherBridge.onMapEvent) {
+        window.FairweatherBridge.onMapEvent(event, JSON.stringify(payload || {}));
+      }
+    } catch (e) {}
+  }
+
+  if (typeof L === "undefined") {
+    notifyHost("radar_status", { label: "Map library failed to load", count: 0, index: 0, playing: false });
+  }
 
   const map = L.map("map", {
     center: [centerLat, centerLon],
@@ -44,6 +59,23 @@
     attributionControl: true
   });
 
+  // Keep Leaflet sized correctly inside the Compose AndroidView (rotation, insets, first layout).
+  function invalidateSoon() {
+    setTimeout(() => { try { map.invalidateSize(false); } catch (e) {} }, 60);
+    setTimeout(() => { try { map.invalidateSize(false); } catch (e) {} }, 400);
+  }
+  window.addEventListener("resize", invalidateSoon);
+  window.addEventListener("orientationchange", invalidateSoon);
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => { try { map.invalidateSize(false); } catch (e) {} }).observe(document.getElementById("map"));
+  }
+  invalidateSoon();
+
+  // Basemaps with graceful fallback: Carto -> OpenStreetMap -> plain background.
+  const osmTiles = () => L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: "&copy; OpenStreetMap contributors",
+    maxZoom: 18
+  });
   const darkTiles = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
     attribution: "&copy; OSM &copy; CARTO",
     subdomains: "abcd",
@@ -54,7 +86,22 @@
     subdomains: "abcd",
     maxZoom: 18
   });
+  let fallbackBase = null;
+  function watchBaseErrors(layer) {
+    let errors = 0;
+    layer.on("tileerror", () => {
+      errors++;
+      if (errors >= 4 && !fallbackBase && map.hasLayer(layer)) {
+        map.removeLayer(layer);
+        fallbackBase = osmTiles().addTo(map);
+        fallbackBase.bringToBack();
+      }
+    });
+  }
+  watchBaseErrors(darkTiles);
+  watchBaseErrors(lightTiles);
   (darkMode ? darkTiles : lightTiles).addTo(map);
+  if (!darkMode) document.body.classList.add("light");
 
   const markerIcon = L.divIcon({
     className: "fw-pin",
@@ -64,14 +111,237 @@
   });
   const locationMarker = L.marker([centerLat, centerLon], { icon: markerIcon }).addTo(map);
 
-  // RainViewer Radar State
+  // ---------------------------------------------------------------------
+  // Radar sources
+  //   US (CONUS + AK + HI + PR): Iowa Environmental Mesonet NEXRAD mosaic,
+  //     7 frames from 50 minutes ago to live (same frames as desktop Fairweather).
+  //   Everywhere else, or if NEXRAD tiles fail: RainViewer (global).
+  // ---------------------------------------------------------------------
+  const IEM_FRAMES = [
+    { layer: "nexrad-n0q-900913-m50m", label: "NEXRAD · -50m" },
+    { layer: "nexrad-n0q-900913-m40m", label: "NEXRAD · -40m" },
+    { layer: "nexrad-n0q-900913-m30m", label: "NEXRAD · -30m" },
+    { layer: "nexrad-n0q-900913-m20m", label: "NEXRAD · -20m" },
+    { layer: "nexrad-n0q-900913-m10m", label: "NEXRAD · -10m" },
+    { layer: "nexrad-n0q-900913-m05m", label: "NEXRAD · -5m" },
+    { layer: "nexrad-n0q-900913", label: "NEXRAD · Live" }
+  ];
+
+  function inUsRadarBounds(lat, lon) {
+    const conus = lat >= 24.0 && lat <= 50.0 && lon >= -125.5 && lon <= -66.0;
+    const alaska = lat >= 51.0 && lat <= 72.0 && ((lon >= -179.9 && lon <= -129.0) || (lon >= 170.0 && lon <= 180.0));
+    const hawaii = lat >= 18.0 && lat <= 23.5 && lon >= -161.0 && lon <= -154.0;
+    const puertoRico = lat >= 17.5 && lat <= 18.7 && lon >= -67.5 && lon <= -65.0;
+    return conus || alaska || hawaii || puertoRico;
+  }
+
+  function defaultSourceFor(lat, lon, cc) {
+    if (cc === "US") return "nexrad";
+    if (cc) return "rainviewer";
+    return inUsRadarBounds(lat, lon) ? "nexrad" : "rainviewer";
+  }
+
+  let radarSource = defaultSourceFor(centerLat, centerLon, countryCode);
+  let radarEnabled = true;
+  let playing = false;
+  let playTimer = null;
+  let frameIndex = 0;
+  let nexradFellBack = false;
+
+  // NEXRAD layers (created lazily, cache-busted on refresh)
+  let nexradLayers = [];
+  let nexradStamp = Date.now();
+  let nexradErrors = 0;
+
+  // RainViewer state
   let rvHost = "https://tilecache.rainviewer.com";
   let rvFrames = [];
   let rvLayers = [];
-  let rvIndex = -1;
-  let rvPlaying = false;
-  let rvTimer = null;
-  let radarEnabled = true;
+  let rvPastCount = 0;
+  let rvLoaded = false;
+  let rvLoading = false;
+
+  function frameCount() {
+    return radarSource === "nexrad" ? nexradLayers.length : rvFrames.length;
+  }
+
+  function formatFrameTime(unixSec) {
+    const d = new Date(unixSec * 1000);
+    return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+
+  function currentLabel() {
+    const n = frameCount();
+    if (!n) return radarSource === "nexrad" ? "NEXRAD · Live" : (rvLoading ? "Loading radar…" : "Radar unavailable");
+    if (radarSource === "nexrad") return IEM_FRAMES[frameIndex].label;
+    const f = rvFrames[frameIndex];
+    const suffix = frameIndex >= rvPastCount && rvPastCount > 0 ? " (Forecast)" : "";
+    return "RainViewer · " + formatFrameTime(f.time) + suffix;
+  }
+
+  function reportStatus() {
+    notifyHost("radar_status", {
+      label: currentLabel(),
+      count: frameCount(),
+      index: frameIndex,
+      playing: playing,
+      source: radarSource
+    });
+  }
+
+  function hideAllRadarLayers() {
+    nexradLayers.forEach(l => { if (map.hasLayer(l)) map.removeLayer(l); });
+    rvLayers.forEach(l => l.setOpacity(0));
+  }
+
+  function buildNexradLayers() {
+    nexradLayers.forEach(l => map.removeLayer(l));
+    nexradErrors = 0;
+    nexradLayers = IEM_FRAMES.map(f => {
+      const layer = L.tileLayer(
+        "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/" + f.layer + "/{z}/{x}/{y}.png?t=" + nexradStamp,
+        { opacity: 0.72, zIndex: 20, maxNativeZoom: 12, maxZoom: 18, attribution: "NEXRAD via Iowa Environmental Mesonet" }
+      );
+      layer.on("tileerror", () => {
+        nexradErrors++;
+        if (nexradErrors >= 6 && radarSource === "nexrad" && !nexradFellBack) {
+          nexradFellBack = true;
+          radarSource = "rainviewer";
+          stopPlayback();
+          hideAllRadarLayers();
+          loadRainViewer(true);
+        }
+      });
+      return layer;
+    });
+  }
+
+  async function loadRainViewer(showWhenReady) {
+    if (rvLoading) return;
+    rvLoading = true;
+    if (showWhenReady) reportStatus();
+    try {
+      const resp = await fetch("https://api.rainviewer.com/public/weather-maps.json", { cache: "no-store" });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const data = await resp.json();
+      rvHost = data.host || rvHost;
+      const past = (data.radar && data.radar.past) || [];
+      const nowcast = (data.radar && data.radar.nowcast) || [];
+      rvPastCount = past.length;
+      rvFrames = past.concat(nowcast);
+      rvLayers.forEach(l => map.removeLayer(l));
+      rvLayers = rvFrames.map(f =>
+        L.tileLayer(rvHost + f.path + "/256/{z}/{x}/{y}/2/1_1.png", {
+          opacity: 0,
+          zIndex: 20,
+          maxNativeZoom: 7,
+          maxZoom: 18,
+          attribution: "RainViewer"
+        })
+      );
+      rvLoaded = rvFrames.length > 0;
+      rvLoading = false;
+      if (radarSource === "rainviewer") {
+        frameIndex = Math.max(0, rvPastCount - 1);
+        showFrame(frameIndex);
+      }
+    } catch (e) {
+      rvLoading = false;
+      if (radarSource === "rainviewer") {
+        notifyHost("radar_status", { label: "Radar unavailable", count: 0, index: 0, playing: false, source: radarSource });
+      }
+    }
+  }
+
+  function showFrame(idx) {
+    const n = frameCount();
+    if (!n) { reportStatus(); return; }
+    frameIndex = ((idx % n) + n) % n;
+    if (radarSource === "nexrad") {
+      rvLayers.forEach(l => l.setOpacity(0));
+      nexradLayers.forEach((l, i) => {
+        if (radarEnabled && i === frameIndex) {
+          if (!map.hasLayer(l)) l.addTo(map);
+        } else if (map.hasLayer(l)) {
+          map.removeLayer(l);
+        }
+      });
+    } else {
+      nexradLayers.forEach(l => { if (map.hasLayer(l)) map.removeLayer(l); });
+      rvLayers.forEach((l, i) => {
+        if (radarEnabled && i === frameIndex) {
+          if (!map.hasLayer(l)) l.addTo(map);
+          l.setOpacity(0.68);
+        } else {
+          l.setOpacity(0);
+        }
+      });
+    }
+    reportStatus();
+  }
+
+  function stopPlayback() {
+    playing = false;
+    if (playTimer) { clearInterval(playTimer); playTimer = null; }
+  }
+
+  window.fwTogglePlay = function() {
+    if (!frameCount()) return;
+    if (playing) {
+      stopPlayback();
+    } else {
+      if (!radarEnabled) window.fwSetOverlay("radar", true);
+      playing = true;
+      playTimer = setInterval(() => showFrame(frameIndex + 1), 700);
+    }
+    reportStatus();
+  };
+
+  window.fwStepFrame = function(delta) {
+    stopPlayback();
+    showFrame(frameIndex + delta);
+  };
+
+  window.fwSeekFrame = function(index) {
+    stopPlayback();
+    showFrame(index);
+  };
+
+  // Switch radar source manually ("nexrad" or "rainviewer") or re-evaluate ("auto").
+  window.fwSetRadarSource = function(src) {
+    stopPlayback();
+    hideAllRadarLayers();
+    radarSource = (src === "nexrad" || src === "rainviewer") ? src : defaultSourceFor(centerLat, centerLon, countryCode);
+    if (radarSource === "nexrad") {
+      nexradFellBack = false;
+      nexradStamp = Date.now();
+      buildNexradLayers();
+      frameIndex = nexradLayers.length - 1;
+      showFrame(frameIndex);
+    } else if (rvLoaded) {
+      frameIndex = Math.max(0, rvPastCount - 1);
+      showFrame(frameIndex);
+    } else {
+      loadRainViewer(true);
+    }
+  };
+
+  // Refresh radar frames (called when the Radar tab becomes visible again).
+  window.fwRefreshRadar = function() {
+    if (radarSource === "nexrad") {
+      nexradStamp = Date.now();
+      buildNexradLayers();
+      showFrame(Math.min(frameIndex, nexradLayers.length - 1));
+    } else {
+      loadRainViewer(true);
+    }
+    invalidateSoon();
+  };
+
+  function utcDateYesterday() {
+    const d = new Date(Date.now() - 86400000);
+    return d.toISOString().slice(0, 10);
+  }
 
   // Overlay layers
   const overlays = {
@@ -91,101 +361,6 @@
     aurora: false,
     hazards: false
   };
-
-  function notifyHost(event, payload) {
-    try {
-      if (window.FairweatherBridge && window.FairweatherBridge.onMapEvent) {
-        window.FairweatherBridge.onMapEvent(event, JSON.stringify(payload || {}));
-      }
-    } catch (e) {}
-  }
-
-  function formatFrameTime(unixSec) {
-    const d = new Date(unixSec * 1000);
-    return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  }
-
-  async function loadRainViewer() {
-    try {
-      const resp = await fetch("https://api.rainviewer.com/public/weather-maps.json");
-      const data = await resp.json();
-      rvHost = data.host || rvHost;
-      const past = (data.radar && data.radar.past) || [];
-      const nowcast = (data.radar && data.radar.nowcast) || [];
-      rvFrames = past.concat(nowcast);
-      rvLayers.forEach(l => map.removeLayer(l));
-      rvLayers = rvFrames.map(f =>
-        L.tileLayer(rvHost + f.path + "/256/{z}/{x}/{y}/2/1_1.png", {
-          opacity: 0,
-          zIndex: 20,
-          maxNativeZoom: 7,
-          maxZoom: 18,
-          attribution: "RainViewer"
-        })
-      );
-      if (rvFrames.length > 0) {
-        const latestPastIdx = Math.max(0, past.length - 1);
-        showRadarFrame(latestPastIdx);
-      }
-    } catch (e) {
-      notifyHost("radar_status", { label: "Radar unavailable", count: 0, index: 0 });
-    }
-  }
-
-  function showRadarFrame(idx) {
-    if (!rvFrames.length) return;
-    rvIndex = ((idx % rvFrames.length) + rvFrames.length) % rvFrames.length;
-    rvLayers.forEach((l, i) => {
-      if (radarEnabled && i === rvIndex) {
-        if (!map.hasLayer(l)) l.addTo(map);
-        l.setOpacity(0.68);
-      } else {
-        l.setOpacity(0);
-      }
-    });
-    const frame = rvFrames[rvIndex];
-    const nowSec = Math.floor(Date.now() / 1000);
-    const suffix = frame.time > nowSec ? " (Forecast)" : "";
-    notifyHost("radar_status", {
-      label: formatFrameTime(frame.time) + suffix,
-      count: rvFrames.length,
-      index: rvIndex,
-      playing: rvPlaying
-    });
-  }
-
-  window.fwTogglePlay = function() {
-    if (!rvFrames.length) return;
-    rvPlaying = !rvPlaying;
-    if (rvPlaying) {
-      if (!radarEnabled) window.fwSetOverlay("radar", true);
-      rvTimer = setInterval(() => showRadarFrame(rvIndex + 1), 650);
-    } else {
-      clearInterval(rvTimer);
-      rvTimer = null;
-    }
-    notifyHost("radar_status", {
-      label: rvFrames[rvIndex] ? formatFrameTime(rvFrames[rvIndex].time) : "",
-      count: rvFrames.length,
-      index: rvIndex,
-      playing: rvPlaying
-    });
-  };
-
-  window.fwStepFrame = function(delta) {
-    if (rvPlaying) window.fwTogglePlay();
-    showRadarFrame(rvIndex + delta);
-  };
-
-  window.fwSeekFrame = function(index) {
-    if (rvPlaying) window.fwTogglePlay();
-    showRadarFrame(index);
-  };
-
-  function utcDateYesterday() {
-    const d = new Date(Date.now() - 86400000);
-    return d.toISOString().slice(0, 10);
-  }
 
   function buildGibsLayer(layerName, timeStr, maxLevel) {
     return L.tileLayer(
@@ -210,13 +385,16 @@
     return best.layer;
   }
 
+  function escapeHtml(s) {
+    return String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+
   async function loadAlertsOverlay() {
     overlays.alerts.clearLayers();
     try {
       const resp = await fetch(
         "https://api.weather.gov/alerts/active?status=actual&point=" +
-        centerLat.toFixed(4) + "," + centerLon.toFixed(4),
-        { headers: { "User-Agent": "Fairweather-Android/1.2.0" } }
+        centerLat.toFixed(4) + "," + centerLon.toFixed(4)
       );
       const data = await resp.json();
       if (data && data.features) {
@@ -228,7 +406,7 @@
           },
           onEachFeature: (f, layer) => {
             const p = f.properties || {};
-            layer.bindPopup("<b>" + (p.event || "Weather Alert") + "</b><br/>" + (p.headline || ""));
+            layer.bindPopup("<b>" + escapeHtml(p.event || "Weather Alert") + "</b><br/>" + escapeHtml(p.headline || ""));
           }
         }).addTo(overlays.alerts);
       }
@@ -267,7 +445,7 @@
           const [lon, lat] = g.coordinates;
           L.circleMarker([lat, lon], {
             radius: 6, color: "#fb923c", fillColor: "#f97316", fillOpacity: 0.75, weight: 1.5
-          }).bindPopup("<b>" + ev.title + "</b><br/>NASA EONET").addTo(overlays.hazards);
+          }).bindPopup("<b>" + escapeHtml(ev.title) + "</b><br/>NASA EONET").addTo(overlays.hazards);
         }
       });
       const usgs = await usgsResp.json();
@@ -276,7 +454,7 @@
         const mag = f.properties.mag || 0;
         L.circleMarker([lat, lon], {
           radius: Math.max(4, mag * 1.4), color: "#facc15", fillColor: "#eab308", fillOpacity: 0.7, weight: 1.5
-        }).bindPopup("<b>M" + mag.toFixed(1) + " Earthquake</b><br/>" + (f.properties.place || "")).addTo(overlays.hazards);
+        }).bindPopup("<b>M" + mag.toFixed(1) + " Earthquake</b><br/>" + escapeHtml(f.properties.place || "")).addTo(overlays.hazards);
       });
     } catch (e) {}
   }
@@ -285,23 +463,15 @@
     enabledOverlays[key] = !!enabled;
     if (key === "radar") {
       radarEnabled = !!enabled;
-      if (!radarEnabled && rvPlaying) window.fwTogglePlay();
-      rvLayers.forEach((l, i) => {
-        if (radarEnabled && i === rvIndex) {
-          if (!map.hasLayer(l)) l.addTo(map);
-          l.setOpacity(0.68);
-        } else {
-          l.setOpacity(0);
-        }
-      });
+      if (!radarEnabled) stopPlayback();
+      showFrame(frameIndex);
     } else if (key === "alerts") {
       if (enabled) { overlays.alerts.addTo(map); loadAlertsOverlay(); }
       else { map.removeLayer(overlays.alerts); }
     } else if (key === "gibsIr") {
       if (overlays.gibsIr) map.removeLayer(overlays.gibsIr);
       if (enabled) {
-        const layer = gibsIrLayerForLon(centerLon);
-        overlays.gibsIr = buildGibsLayer(layer, utcDateYesterday(), 6).addTo(map);
+        overlays.gibsIr = buildGibsLayer(gibsIrLayerForLon(centerLon), utcDateYesterday(), 6).addTo(map);
       }
     } else if (key === "gibsImerg") {
       if (overlays.gibsImerg) map.removeLayer(overlays.gibsImerg);
@@ -322,24 +492,30 @@
     }
   };
 
-  window.fwSetLocation = function(lat, lon, name) {
+  window.fwSetLocation = function(lat, lon, name, cc) {
     centerLat = lat;
     centerLon = lon;
+    if (typeof cc === "string") countryCode = cc.toUpperCase();
     locationMarker.setLatLng([lat, lon]);
-    if (name) locationMarker.bindPopup("<b>" + name + "</b>");
+    if (name) locationMarker.bindPopup("<b>" + escapeHtml(name) + "</b>");
     map.setView([lat, lon], 7, { animate: true });
     if (enabledOverlays.alerts) loadAlertsOverlay();
+    window.fwSetRadarSource("auto");
+    invalidateSoon();
   };
 
   window.fwSetTheme = function(isDark) {
     darkMode = !!isDark;
+    if (fallbackBase) { map.removeLayer(fallbackBase); fallbackBase = null; }
     if (darkMode) {
       map.removeLayer(lightTiles);
       darkTiles.addTo(map);
+      document.body.classList.remove("light");
       document.body.style.background = "#0d1422";
     } else {
       map.removeLayer(darkTiles);
       lightTiles.addTo(map);
+      document.body.classList.add("light");
       document.body.style.background = "#eef4fb";
     }
   };
@@ -348,7 +524,16 @@
     map.setView([centerLat, centerLon], 7, { animate: true });
   };
 
-  loadRainViewer();
+  window.fwInvalidateSize = invalidateSoon;
+
+  // Initial radar load: show status immediately, no external manifest needed for NEXRAD.
+  buildNexradLayers();
+  if (radarSource === "nexrad") {
+    frameIndex = nexradLayers.length - 1;
+    showFrame(frameIndex);
+  } else {
+    loadRainViewer(true);
+  }
 </script>
 </body>
 </html>

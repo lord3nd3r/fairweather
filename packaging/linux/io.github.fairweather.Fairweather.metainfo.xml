@@ -22,6 +22,11 @@
     <category>Utility</category>
   </categories>
   <releases>
+    <release version="1.2.1" date="2026-12-21">
+      <description>
+        <p>Fixes the radar map in the Android app: the radar timeline bridge now survives release optimization, Leaflet is bundled in the app and served from a secure origin, and US locations use NEXRAD radar with RainViewer elsewhere.</p>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-21">
       <description>
         <p>Adds the native Fairweather app for Android, available as a directly installable APK on GitHub Releases, and adds donate links to the project README.</p>
