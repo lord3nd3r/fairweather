@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing release tag to attest and sign (e.g. v1.1.0)'
+        description: 'Existing release tag to attest and sign (e.g. v1.1.1)'
         required: true
         type: string
 

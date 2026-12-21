@@ -22,6 +22,11 @@
     <category>Utility</category>
   </categories>
   <releases>
+    <release version="1.1.1" date="2026-12-20">
+      <description>
+        <p>Fixes the NOAA SWPC geomagnetic Kp index on the Space tab, which failed to parse after NOAA changed the format of its planetary K-index data.</p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-20">
       <description>
         <p>Adds an Extras tab with air quality and marine conditions, a Space tab with NASA InSight Mars weather, an expanded Moon card, and NOAA SWPC geomagnetic activity, new map layers (infrared clouds, precipitation, snow cover, aurora oval, natural hazards, and alert areas), and weather alerts and radar for Canada and Germany.</p>

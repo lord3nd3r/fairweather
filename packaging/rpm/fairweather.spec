@@ -1,5 +1,5 @@
 Name:           fairweather
-Version:        1.1.0
+Version:        1.1.1
 Release:        1%{?dist}
 Summary:        Native desktop weather client with interactive radar map and storm trackers
 License:        MIT
@@ -42,6 +42,9 @@ cp %{_sourcedir}/fairweather-%{version}/README.md ./README.md
 %{_datadir}/metainfo/io.github.fairweather.Fairweather.metainfo.xml
 
 %changelog
+* Sun Dec 20 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.1.1-1
+- Fix NOAA SWPC Kp index parsing on the Space tab for the updated planetary K-index JSON format.
+
 * Sun Dec 20 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.1.0-1
 - Add Extras tab (air quality, marine), Space tab (Mars weather, expanded Moon, geomagnetic activity), map overlays (infrared clouds, precipitation, snow cover, aurora oval, hazards, alert areas), and Canada/Germany alerts and radar.
 
