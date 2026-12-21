@@ -292,6 +292,16 @@ private slots:
         QVERIFY(snap.hasData());
         QCOMPARE(snap.current.humidityPercent, 68);
         QCOMPARE(snap.hourly.size(), 2);
+        QCOMPARE(snap.current.observedAt.toUTC().time(), QTime(15, 0));
+        auto later = fcJson;
+        later.replace(R"("time": "2026-12-20T09:00")", R"("time": "2026-12-20T10:15")");
+        fw::WeatherSnapshot updated;
+        QVERIFY(fw::WeatherClient::parseOpenMeteoForecast(later, updated));
+        QCOMPARE(updated.hourly.size(), 1);
+        QCOMPARE(updated.hourly.front().time.time(), QTime(10, 0));
+        QVERIFY(!fw::WeatherClient::parseOpenMeteoForecast(R"({"current":{"temperature_2m":null}})", updated));
+        QVERIFY(fw::WeatherClient::parseOpenMeteoGeocoding(
+            R"({"results":[{"name":"Missing longitude","latitude":48}]})").isEmpty());
         QCOMPARE(snap.daily.size(), 1);
         QCOMPARE(fw::calculateDayLength(snap.daily[0].sunriseIso, snap.daily[0].sunsetIso), QString("9h 9m"));
 
@@ -842,6 +852,9 @@ private slots:
         QUrl gibsUrl = fw::gibsWmtsTileUrl("IMERG_Precipitation_Rate_30min", "2026-12-20T12:00:00Z", 3, 2, 1);
         QVERIFY(gibsUrl.toString().endsWith("/3/1/2.png"));
         QVERIFY(fw::isAllowedTileUrl(gibsUrl));
+        QVERIFY(gibsUrl.path().contains("GoogleMapsCompatible_Level6/"));
+        const auto snow = fw::gibsWmtsTileUrl("MODIS_Terra_NDSI_Snow_Cover", "default", 7, 20, 44);
+        QVERIFY(snow.path().endsWith("/default/default/GoogleMapsCompatible_Level8/7/44/20.png"));
         QVERIFY(fw::isAllowedTileUrl(QUrl("https://geo.weather.gc.ca/geomet?service=WMS")));
         QVERIFY(fw::isAllowedTileUrl(QUrl("https://maps.dwd.de/geoserver/dwd/wms?service=WMS")));
         QVERIFY(!fw::isAllowedTileUrl(QUrl("http://gibs.earthdata.nasa.gov/tile.png")));

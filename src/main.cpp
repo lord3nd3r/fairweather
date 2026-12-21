@@ -6,6 +6,7 @@
 #include <QCommandLineParser>
 #include <QDir>
 #include <QPixmap>
+#include <QSystemTrayIcon>
 #include <QTextStream>
 
 int main(int argc, char* argv[]) {
@@ -15,7 +16,7 @@ int main(int argc, char* argv[]) {
     app.setOrganizationName("Fairweather");
 
     QCommandLineParser parser;
-    parser.setApplicationDescription("Fairweather — Native Linux Desktop Weather Client");
+    parser.setApplicationDescription("Fairweather — Native Desktop Weather Client");
     parser.addHelpOption();
     parser.addVersionOption();
 
@@ -53,7 +54,7 @@ int main(int argc, char* argv[]) {
     if (parser.value(mapViewOpt) == "us") {
         window.showUsMapOverview();
     }
-    if (!(parser.isSet(minimizedOpt) || window.shouldStartMinimized())) {
+    if (!QSystemTrayIcon::isSystemTrayAvailable() || !(parser.isSet(minimizedOpt) || window.shouldStartMinimized())) {
         window.show();
     }
 

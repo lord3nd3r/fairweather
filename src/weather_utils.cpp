@@ -267,8 +267,10 @@ QStringList gibsDateSlots(const QDateTime& utcNow, int count) {
 }
 
 QUrl gibsWmtsTileUrl(const QString& layer, const QString& timeStr, int z, int x, int y) {
-    return QUrl(QString("https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/%1/default/%2/GoogleMapsCompatible_Level6/%3/%4/%5.png")
+    const int level = layer == "MODIS_Terra_NDSI_Snow_Cover" ? 8 : 6;
+    return QUrl(QString("https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/%1/default/%2/GoogleMapsCompatible_Level%3/%4/%5/%6.png")
                     .arg(layer, timeStr)
+                    .arg(level)
                     .arg(z)
                     .arg(y)
                     .arg(x));

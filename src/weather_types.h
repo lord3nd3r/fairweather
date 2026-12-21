@@ -273,6 +273,8 @@ struct WeatherSnapshot {
     QVector<HourlyForecast> hourly;
     QVector<DailyForecast> daily;
     QVector<WeatherAlert> alerts;
+    bool alertsChecked = false;
+    QString alertsError;
     QDateTime fetchedAt;
     QString timezoneAbbrev;
     QString errorMessage;

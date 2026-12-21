@@ -8,6 +8,7 @@
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QUrlQuery>
+#include <QTimeZone>
 #include <algorithm>
 #include <cmath>
 
@@ -20,7 +21,7 @@ WeatherClient::WeatherClient(QObject* parent)
 QNetworkRequest WeatherClient::makeRequest(const QUrl& url, bool isNws) const {
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::UserAgentHeader,
-                  QString("Fairweather/%1 (Linux Desktop Weather App)").arg(kAppVersion));
+                  QString("Fairweather/%1 (Desktop Weather App)").arg(kAppVersion));
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     req.setTransferTimeout(15000);
     if (isNws) {
@@ -209,6 +210,10 @@ void WeatherClient::fetchEcccAlerts(const Location& location) {
             emit alertsReady(locId, {}, "ECCC alerts response exceeded size limit.");
             return;
         }
+        if (!QJsonDocument::fromJson(data).object().value("features").isArray()) {
+            emit alertsReady(locId, {}, "Invalid weather alert response.");
+            return;
+        }
         emit alertsReady(locId, parseEcccAlerts(data, lat, lon), QString());
     });
 }
@@ -257,6 +262,10 @@ void WeatherClient::fetchDwdAlerts(const Location& location) {
         QByteArray data;
         if (!readBoundedReply(reply, kMaxJsonResponseBytes, data)) {
             emit alertsReady(locId, {}, "DWD alerts response exceeded size limit.");
+            return;
+        }
+        if (!QJsonDocument::fromJson(data).object().value("features").isArray()) {
+            emit alertsReady(locId, {}, "Invalid weather alert response.");
             return;
         }
         emit alertsReady(locId, parseDwdAlerts(data, lat, lon), QString());
@@ -418,6 +427,10 @@ void WeatherClient::fetchNwsAlerts(const Location& location) {
             emit alertsReady(locId, {}, "NWS alerts response exceeded size limit.");
             return;
         }
+        if (!QJsonDocument::fromJson(data).object().value("features").isArray()) {
+            emit alertsReady(locId, {}, "Invalid weather alert response.");
+            return;
+        }
         QVector<WeatherAlert> alerts = parseNwsAlerts(data);
         emit alertsReady(locId, alerts, QString());
     });
@@ -481,6 +494,7 @@ QVector<Location> WeatherClient::parseOpenMeteoGeocoding(const QByteArray& jsonD
         loc.country = o.value("country").toString();
         loc.countryCode = o.value("country_code").toString();
         loc.timezone = o.value("timezone").toString();
+        if (!o.value("latitude").isDouble() || !o.value("longitude").isDouble()) continue;
         loc.latitude = o.value("latitude").toDouble();
         loc.longitude = o.value("longitude").toDouble();
         QJsonArray postcodes = o.value("postcodes").toArray();
@@ -539,11 +553,21 @@ bool WeatherClient::parseOpenMeteoForecast(const QByteArray& jsonData, WeatherSn
     }
 
     QJsonObject cur = root.value("current").toObject();
-    if (cur.isEmpty()) return false;
+    if (!cur.value("temperature_2m").isDouble()) return false;
+
+    // Open-Meteo sends city wall times without offsets. Parse independently of host DST.
+    const QTimeZone zone(root.value("timezone").toString(outSnapshot.location.timezone).toUtf8());
+    const auto cityTime = [&zone](const QString& value) {
+        const auto wall = QDateTime::fromString(value + "Z", Qt::ISODate);
+        if (!wall.isValid()) return QDateTime();
+        return QDateTime(wall.date(), wall.time(), zone.isValid() ? zone : QTimeZone::utc());
+    };
+    const auto observed = cityTime(cur.value("time").toString());
+    if (!observed.isValid()) return false;
 
     CurrentConditions& c = outSnapshot.current;
     c.valid = true;
-    c.observedAt = QDateTime::fromString(cur.value("time").toString(), Qt::ISODate);
+    c.observedAt = observed;
     c.temperatureC = cur.value("temperature_2m").toDouble();
     c.apparentTempC = cur.value("apparent_temperature").toDouble();
     c.humidityPercent = cur.value("relative_humidity_2m").toInt();
@@ -568,8 +592,9 @@ bool WeatherClient::parseOpenMeteoForecast(const QByteArray& jsonData, WeatherSn
     int hCount = hTimes.size();
     for (int i = 0; i < hCount; ++i) {
         HourlyForecast hf;
-        hf.time = QDateTime::fromString(hTimes[i].toString(), Qt::ISODate);
-        hf.temperatureC = (i < hTemps.size()) ? hTemps[i].toDouble() : 0.0;
+        hf.time = cityTime(hTimes[i].toString());
+        if (!hf.time.isValid() || hf.time.secsTo(observed) >= 3600 || !hTemps.at(i).isDouble()) continue;
+        hf.temperatureC = hTemps.at(i).toDouble();
         hf.precipProbability = (i < hProbs.size()) ? hProbs[i].toInt() : 0;
         hf.weatherCode = (i < hCodes.size()) ? hCodes[i].toInt(-1) : -1;
         hf.isDay = (i < hIsDay.size()) ? (hIsDay[i].toInt(1) != 0) : true;

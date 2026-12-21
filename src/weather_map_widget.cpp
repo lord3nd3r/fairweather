@@ -74,6 +74,10 @@ void WeatherMapWidget::setLocationMarker(double lat, double lon, const QString& 
     m_markerLabel = label;
     m_markerCountryCode = countryCode.trimmed().toUpper();
     m_markerIsUS = (m_markerCountryCode == "US");
+    if (effectiveRadarSource() != RadarSource::IemNexrad && m_loopTimer->isActive()) {
+        m_loopTimer->stop();
+        m_radarFrameIdx = m_iemFrames.size() - 1;
+    }
     emit radarFrameChanged(currentRadarFrameLabel());
     update();
 }
@@ -587,7 +591,7 @@ void WeatherMapWidget::paintEvent(QPaintEvent*) {
                           return gibsWmtsTileUrl(layer, timeStr, z, x, y);
                       });
     } else if (m_mapOverlay == MapOverlayKind::GibsSnow && !m_gibsSnowTime.isEmpty()) {
-        int gZoom = qMin(m_zoom, 6);
+        int gZoom = qMin(m_zoom, 8);
         QString layer = m_gibsSnowLayer;
         QString timeStr = m_gibsSnowTime;
         drawTileLayer(p, "gibs_snow_" + timeStr, gZoom, 0.55, false,

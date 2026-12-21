@@ -56,7 +56,8 @@ bool WeatherLogger::appendObservation(const WeatherSnapshot& snapshot, UnitSyste
         << csvEscapeField(formatPrecip(c.precipitationMm, units)) << ','
         << snapshot.alerts.size() << '\n';
 
-    return true;
+    out.flush();
+    return out.status() == QTextStream::Ok && file.flush();
 }
 
 QString WeatherLogger::readLogForDate(const QDate& date) const {

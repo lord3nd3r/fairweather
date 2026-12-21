@@ -115,7 +115,7 @@ MainWindow::MainWindow(QWidget* parent)
                 if (layerId == "ir_clouds") {
                     QString satName;
                     if (const Location* loc = activeLocation()) {
-                        gibsSatelliteLayerForLongitude(loc->longitude, &satName);
+                        if (gibsSatelliteLayerForLongitude(loc->longitude, &satName) != layerName) return;
                     }
                     m_mapWidget->setIrCloudsConfig(layerName, satName, timeStr);
                 } else if (layerId == "gibs_precip") {
@@ -374,7 +374,12 @@ void MainWindow::setupOverviewTab() {
     m_hourlyLayout = new QHBoxLayout(m_hourlyContainer);
     m_hourlyLayout->setContentsMargins(0, 4, 0, 4);
     m_hourlyLayout->setSpacing(8);
-    hourlyCardLayout->addWidget(m_hourlyContainer);
+    auto* hourlyScroll = new QScrollArea();
+    hourlyScroll->setFrameShape(QFrame::NoFrame);
+    hourlyScroll->setWidgetResizable(true);
+    hourlyScroll->setWidget(m_hourlyContainer);
+    hourlyScroll->setMinimumHeight(155);
+    hourlyCardLayout->addWidget(hourlyScroll);
     layout->addWidget(hourlyCard);
 
     // Today's plain-language outlook
@@ -735,6 +740,15 @@ void MainWindow::setupRadarTab() {
     connect(m_mapWidget, &WeatherMapWidget::featureClicked, this, &MainWindow::onMapFeatureClicked);
 
     connect(m_chkRadar, &QCheckBox::toggled, m_mapWidget, &WeatherMapWidget::setRadarVisible);
+    const auto syncLoopButton = [this]() {
+        const bool available = m_chkRadar->isChecked() &&
+                               m_mapWidget->effectiveRadarSource() == RadarSource::IemNexrad;
+        if (!available) m_radarLoopBtn->setChecked(false);
+        m_radarLoopBtn->setEnabled(available);
+    };
+    connect(m_chkRadar, &QCheckBox::toggled, this, syncLoopButton);
+    connect(m_mapWidget, &WeatherMapWidget::radarFrameChanged, this, syncLoopButton);
+    syncLoopButton();
     connect(m_mapRadarSourceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         auto src = static_cast<RadarSource>(m_mapRadarSourceCombo->currentData().toInt());
         m_mapWidget->setRadarSource(src);
@@ -1076,6 +1090,14 @@ void MainWindow::rebuildRadarSources() {
     int idx = m_radarSourceCombo->findData(prevKey);
     m_radarSourceCombo->setCurrentIndex(idx >= 0 ? idx : 0);
     m_radarSourceCombo->blockSignals(false);
+    if (prevKey != m_radarSourceCombo->currentData().toString()) {
+        if (m_radarMovie) m_radarMovie->stop();
+        m_radarImageLabel->clear();
+        m_radarStaticPixmap = QPixmap();
+        m_radarRefreshBtn->setEnabled(true);
+        m_radarLoadedOnce = false;
+        m_radarStatusLabel->setText("Select Refresh to load imagery.");
+    }
 }
 
 void MainWindow::restartAutoRefreshTimer() {
@@ -1101,9 +1123,11 @@ void MainWindow::onLocationComboChanged(int index) {
     m_settingsMgr.save(m_settings);
     rebuildLocationSelectors();
     m_gibsIrProbed = false;
+    if (m_mapWidget) m_mapWidget->setIrCloudsConfig({}, {}, {});
     m_hazardsFetched = false;
     rebuildRadarSources();
     updateActiveViews();
+    if (m_tabs->currentIndex() == m_tabRadar) requestMapLayerDataIfNeeded();
     refreshActiveExtras();
     if (const Location* loc = activeLocation()) {
         if (m_mapWidget) {
@@ -1132,19 +1156,13 @@ void MainWindow::onAddLocationClicked() {
 
         for (int i = 0; i < m_settings.locations.size(); ++i) {
             if (m_settings.locations[i].id == loc.id) {
-                m_settings.activeLocationIndex = i;
-                m_settingsMgr.save(m_settings);
-                rebuildLocationSelectors();
-                updateActiveViews();
+                onLocationComboChanged(i);
                 return;
             }
         }
 
         m_settings.locations.append(loc);
-        m_settings.activeLocationIndex = m_settings.locations.size() - 1;
-        m_settingsMgr.save(m_settings);
-        rebuildLocationSelectors();
-        rebuildRadarSources();
+        onLocationComboChanged(m_settings.locations.size() - 1);
         m_client->fetchWeather(loc);
     }
 }
@@ -1160,13 +1178,17 @@ void MainWindow::onRemoveLocationClicked() {
     QString removedId = m_settings.locations[row].id;
     m_settings.locations.removeAt(row);
     m_snapshots.remove(removedId);
-    if (m_settings.activeLocationIndex >= m_settings.locations.size()) {
-        m_settings.activeLocationIndex = m_settings.locations.size() - 1;
+    m_airQuality.remove(removedId);
+    m_marine.remove(removedId);
+    m_marineError.remove(removedId);
+    m_airQualityError.remove(removedId);
+    if (row == m_settings.activeLocationIndex) {
+        onLocationComboChanged(qMin(row, int(m_settings.locations.size()) - 1));
+    } else {
+        if (row < m_settings.activeLocationIndex) --m_settings.activeLocationIndex;
+        m_settingsMgr.save(m_settings);
+        rebuildLocationSelectors();
     }
-    m_settingsMgr.save(m_settings);
-    rebuildLocationSelectors();
-    rebuildRadarSources();
-    updateActiveViews();
 }
 
 void MainWindow::onRefreshActiveClicked() {
@@ -1286,6 +1308,7 @@ void MainWindow::onTabChanged(int index) {
         } else {
             requestMapLayerDataIfNeeded();
         }
+        if (m_radarSubTabs->currentIndex() == 1 && !m_radarLoadedOnce) onRefreshRadarClicked();
     } else if (index == m_tabSpace) {
         if (!m_spaceLoadedOnce) {
             m_spaceLoadedOnce = true;
@@ -1306,6 +1329,10 @@ void MainWindow::onRadarSourceChanged(int) {
 void MainWindow::onRefreshRadarClicked() {
     QString urlStr = m_radarSourceCombo->currentData().toString();
     if (urlStr.isEmpty()) return;
+    m_radarLoadedOnce = true;
+    if (m_radarMovie) m_radarMovie->stop();
+    m_radarImageLabel->clear();
+    m_radarStaticPixmap = QPixmap();
     m_radarStatusLabel->setText("Downloading imagery...");
     m_radarRefreshBtn->setEnabled(false);
     m_client->fetchMediaImage(QUrl(urlStr), urlStr);
@@ -1346,10 +1373,14 @@ void MainWindow::onAllLocationsDoubleClicked(int row, int) {
 }
 
 void MainWindow::onWeatherReady(const WeatherSnapshot& incoming) {
+    if (m_locationCombo->findData(incoming.location.id) < 0) return;
     WeatherSnapshot merged = incoming;
     // Preserve previously fetched alerts while fresh alerts arrive asynchronously
     if (m_snapshots.contains(incoming.location.id)) {
-        merged.alerts = m_snapshots[incoming.location.id].alerts;
+        const auto& previous = m_snapshots[incoming.location.id];
+        merged.alerts = previous.alerts;
+        merged.alertsChecked = previous.alertsChecked;
+        merged.alertsError = previous.alertsError;
     }
     m_snapshots.insert(merged.location.id, merged);
 
@@ -1374,13 +1405,16 @@ void MainWindow::onWeatherReady(const WeatherSnapshot& incoming) {
     }
 }
 
-void MainWindow::onAlertsReady(const QString& locationId, const QVector<WeatherAlert>& alerts, const QString&) {
+void MainWindow::onAlertsReady(const QString& locationId, const QVector<WeatherAlert>& alerts, const QString& error) {
+    if (m_locationCombo->findData(locationId) < 0) return;
     if (!m_snapshots.contains(locationId)) {
         WeatherSnapshot placeholder;
         placeholder.location.id = locationId;
         m_snapshots.insert(locationId, placeholder);
     }
     m_snapshots[locationId].alerts = alerts;
+    m_snapshots[locationId].alertsChecked = true;
+    m_snapshots[locationId].alertsError = error;
 
     // Notify for newly discovered alerts
     if (m_settings.notificationsEnabled) {
@@ -1419,7 +1453,8 @@ void MainWindow::onRadarStationDiscovered(const QString& locationId, const QStri
     }
 }
 
-void MainWindow::onMediaImageReady(const QString&, const QByteArray& data, const QString& contentType, const QString& error) {
+void MainWindow::onMediaImageReady(const QString& tag, const QByteArray& data, const QString& contentType, const QString& error) {
+    if (tag != m_radarSourceCombo->currentData().toString()) return;
     m_radarRefreshBtn->setEnabled(true);
     if (!error.isEmpty() || data.isEmpty()) {
         m_radarStatusLabel->setText(error.isEmpty() ? "Empty image response." : error);
@@ -1543,7 +1578,19 @@ void MainWindow::updateOverviewView(const WeatherSnapshot& snap) {
             .arg(moon.daysToFullMoon)
             .arg(moon.daysToNewMoon));
 
+    while (auto* child = m_hourlyLayout->takeAt(0)) {
+        if (child->widget()) child->widget()->deleteLater();
+        delete child;
+    }
+    if (snap.daily.isEmpty() || !snap.hasData()) {
+        for (auto* label : {m_uvVal, m_sunriseVal, m_sunsetVal, m_dayLengthVal, m_todayPlainLabel})
+            label->setText("--");
+    }
     if (!snap.hasData()) {
+        m_heroIconLabel->clear();
+        for (auto* label : {m_humidityVal, m_dewPointVal, m_windVal, m_gustsVal,
+                            m_pressureVal, m_cloudVal, m_precipVal})
+            label->setText("--");
         m_heroTempLabel->setText("--°");
         m_heroCondLabel->setText(snap.errorMessage.isEmpty() ? "Loading weather data..." : snap.errorMessage);
         m_heroSubLabel->setText("Feels like -- • High -- / Low --");
@@ -1583,19 +1630,10 @@ void MainWindow::updateOverviewView(const WeatherSnapshot& snap) {
         m_todayPlainLabel->setText(buildDayPlainForecast(today, m_settings.units, true));
     }
 
-    // Rebuild Next 12 Hours strip
-    QLayoutItem* child = nullptr;
-    while ((child = m_hourlyLayout->takeAt(0)) != nullptr) {
-        if (child->widget()) child->widget()->deleteLater();
-        delete child;
-    }
-
-    QDateTime now = QDateTime::currentDateTime();
     int shown = 0;
     for (const auto& h : snap.hourly) {
         if (!h.time.isValid()) continue;
-        if (h.time < now.addSecs(-3600)) continue;
-        if (shown >= 8) break;
+        if (shown >= 12) break;
 
         auto* box = new QFrame();
         box->setObjectName("card");
@@ -1685,6 +1723,12 @@ void MainWindow::updateAlertsView(const WeatherSnapshot& snap) {
         m_alertsText->setHtml(
             "<p>Regional weather alerts are currently supported for the United States (NOAA/NWS), "
             "Canada (Environment and Climate Change Canada), and Germany (Deutscher Wetterdienst).</p>");
+        return;
+    }
+
+    if (!snap.alertsChecked || !snap.alertsError.isEmpty()) {
+        m_alertsHeaderLabel->setText(QString("Alerts for %1 — %2").arg(snap.location.displayName(), provLabel));
+        m_alertsText->setPlainText(snap.alertsChecked ? snap.alertsError : QString("Checking for alerts…"));
         return;
     }
 
@@ -1845,7 +1889,7 @@ void MainWindow::requestMapLayerDataIfNeeded() {
             m_trackerClient->probeGibsLayerTime("gibs_precip", "IMERG_Precipitation_Rate_30min", 30, 23, false);
         } else if (kind == MapOverlayKind::GibsSnow && !m_gibsSnowProbed) {
             m_gibsSnowProbed = true;
-            m_trackerClient->probeGibsLayerTime("gibs_snow", "MODIS_Terra_NDSI_Snow_Cover", 1440, 20, true);
+            m_mapWidget->setGibsOverlayConfig(kind, "MODIS_Terra_NDSI_Snow_Cover", "default");
         } else if (kind == MapOverlayKind::AuroraOval && !m_auroraFetched) {
             m_auroraFetched = true;
             m_trackerClient->fetchAuroraForecast();
@@ -1858,6 +1902,7 @@ void MainWindow::requestMapLayerDataIfNeeded() {
 }
 
 void MainWindow::onAirQualityReady(const QString& locationId, const AirQualityData& data, const QString& error) {
+    if (m_locationCombo->findData(locationId) < 0) return;
     if (error.isEmpty() && data.valid) {
         m_airQuality.insert(locationId, data);
         m_airQualityError.remove(locationId);
@@ -1870,6 +1915,7 @@ void MainWindow::onAirQualityReady(const QString& locationId, const AirQualityDa
 }
 
 void MainWindow::onMarineReady(const QString& locationId, const MarineData& data, const QString& error) {
+    if (m_locationCombo->findData(locationId) < 0) return;
     if (error.isEmpty() && data.valid) {
         m_marine.insert(locationId, data);
         m_marineError.remove(locationId);
@@ -1905,7 +1951,7 @@ void MainWindow::updateExtrasView() {
     if (!m_aqUsAqiLabel || !m_marineWaveHeightLabel) return;
     const QString id = activeLocationId();
 
-    if (m_airQualityError.contains(id) && !m_airQuality.contains(id)) {
+    if (m_airQualityError.contains(id) || !m_airQuality.contains(id)) {
         m_aqUsAqiLabel->setText("--");
         m_aqEuAqiLabel->setText("--");
         m_aqPm25Label->setText("--");
@@ -1916,7 +1962,7 @@ void MainWindow::updateExtrasView() {
         m_aqCoLabel->setText("--");
         m_aqUvLabel->setText("--");
         m_aqDustLabel->setText("--");
-        m_aqNoteLabel->setText(m_airQualityError.value(id));
+        m_aqNoteLabel->setText(m_airQualityError.value(id, "Loading…"));
     } else if (m_airQuality.contains(id)) {
         const auto& aq = m_airQuality[id];
         m_aqUsAqiLabel->setText(aq.hasUsAqi ? QString("%1 (%2)").arg(qRound(aq.usAqi)).arg(usAqiCategory(aq.usAqi)) : "--");
@@ -1932,7 +1978,7 @@ void MainWindow::updateExtrasView() {
         m_aqNoteLabel->setText("Source: Open-Meteo Air Quality API (air-quality-api.open-meteo.com).");
     }
 
-    if (m_marineError.contains(id) && !m_marine.contains(id)) {
+    if (m_marineError.contains(id) || !m_marine.contains(id)) {
         m_marineWaveHeightLabel->setText("--");
         m_marineWavePeriodLabel->setText("--");
         m_marineWaveDirLabel->setText("--");
@@ -1941,7 +1987,7 @@ void MainWindow::updateExtrasView() {
         m_marineSwellPeriodLabel->setText("--");
         m_marineSwellDirLabel->setText("--");
         m_marineSstLabel->setText("--");
-        m_marineNoteLabel->setText(m_marineError.value(id));
+        m_marineNoteLabel->setText(m_marineError.value(id, "Loading…"));
     } else if (m_marine.contains(id)) {
         const auto& md = m_marine[id];
         if (!md.hasData) {

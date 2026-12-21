@@ -112,6 +112,7 @@ AppSettings SettingsManager::load() const {
         loc.countryCode = lo.value("countryCode").toString();
         loc.postalCode = lo.value("postalCode").toString();
         loc.timezone = lo.value("timezone").toString();
+        if (!lo.value("latitude").isDouble() || !lo.value("longitude").isDouble()) continue;
         loc.latitude = lo.value("latitude").toDouble();
         loc.longitude = lo.value("longitude").toDouble();
         loc.radarStation = sanitizeRadarStationCode(lo.value("radarStation").toString());
