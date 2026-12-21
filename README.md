@@ -6,6 +6,8 @@ Fairweather (v1.2.3) is a native cross-platform desktop weather application buil
 
 **[Download Fairweather v1.2.3 from GitHub Releases](https://github.com/lord3nd3r/fairweather/releases/tag/v1.2.3)**, with packages for Linux, Windows, and macOS, plus the Android APK.
 
+See the [changelog](CHANGELOG.md) for what changed in each release.
+
 ## Screenshots
 
 ### Overview — Current Conditions, Sun & Moon, and Hourly Forecast
