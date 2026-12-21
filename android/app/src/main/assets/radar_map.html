@@ -216,7 +216,7 @@
       const resp = await fetch(
         "https://api.weather.gov/alerts/active?status=actual&point=" +
         centerLat.toFixed(4) + "," + centerLon.toFixed(4),
-        { headers: { "User-Agent": "Fairweather-Android/1.1.1" } }
+        { headers: { "User-Agent": "Fairweather-Android/1.2.0" } }
       );
       const data = await resp.json();
       if (data && data.features) {

@@ -18,7 +18,7 @@ Build a `.deb` package:
 
 ```bash
 ./packaging/build-deb.sh
-sudo apt install ./fairweather_1.1.1_amd64.deb
+sudo apt install ./fairweather_1.2.0_amd64.deb
 ```
 
 Or install a user-level launcher & icons into `~/.local/share` without `sudo`:
@@ -32,7 +32,7 @@ Or install a user-level launcher & icons into `~/.local/share` without `sudo`:
 ```bash
 sudo dnf install gcc-c++ cmake ninja-build qt6-qtbase-devel rpm-build
 ./packaging/rpm/build-rpm.sh
-sudo dnf install ./fairweather-1.1.1-1.*.rpm
+sudo dnf install ./fairweather-1.2.0-1.*.rpm
 ```
 
 ### Linux — Arch Linux (`PKGBUILD`)
@@ -40,7 +40,7 @@ sudo dnf install ./fairweather-1.1.1-1.*.rpm
 ```bash
 sudo pacman -S base-devel cmake ninja qt6-base
 ./packaging/build-source-tarball.sh
-cp fairweather-1.1.1-src.tar.gz packaging/arch/
+cp fairweather-1.2.0-src.tar.gz packaging/arch/
 cd packaging/arch && makepkg -si
 ```
 
@@ -60,7 +60,7 @@ Install Qt 6 (via Homebrew `brew install qt cmake ninja` or the Qt online instal
 ./packaging/macos/build-macos.sh
 ```
 
-This builds `build-macos/Fairweather.app` (with `data/fairweather.icns`) and creates `Fairweather-1.1.1-macos-<arch>.dmg`.
+This builds `build-macos/Fairweather.app` (with `data/fairweather.icns`) and creates `Fairweather-1.2.0-macos-<arch>.dmg`.
 
 ### Windows (Portable `.zip` & NSIS Installer)
 
@@ -70,7 +70,7 @@ Install Visual Studio (C++ workload), CMake, Ninja, Qt 6 (with `windeployqt` on 
 .\packaging\windows\build-windows.ps1
 ```
 
-This compiles `fairweather.exe` (with `data/fairweather.ico` embedded), runs tests, bundles Qt runtime DLLs via `windeployqt`, creates `Fairweather-1.1.1-windows-x64-portable.zip`, and (if NSIS is installed) builds `Fairweather-1.1.1-windows-x64-setup.exe`.
+This compiles `fairweather.exe` (with `data/fairweather.ico` embedded), runs tests, bundles Qt runtime DLLs via `windeployqt`, creates `Fairweather-1.2.0-windows-x64-portable.zip`, and (if NSIS is installed) builds `Fairweather-1.2.0-windows-x64-setup.exe`.
 
 ### Docker
 
@@ -83,4 +83,4 @@ docker build -t fairweather:local .
 ### Automated GitHub Actions Releases
 
 - `.github/workflows/ci.yml` builds and runs `ctest` on Linux, Windows, and macOS, and builds the Docker image, on pushes and pull requests.
-- `.github/workflows/release.yml` builds release artifacts for Linux (`.deb`, `.rpm`, `.AppImage`, source `.tar.gz`), Windows (portable `.zip` & NSIS installer `.exe`), and macOS (`.dmg`), builds and publishes the Docker image to `ghcr.io/lord3nd3r/fairweather` and saves it as a `.tar.gz` image archive, generates `SHA256SUMS.txt`, and attaches them to a GitHub Release when a version tag (e.g. `git tag v1.1.1 && git push origin v1.1.1`) is pushed.
+- `.github/workflows/release.yml` builds release artifacts for Linux (`.deb`, `.rpm`, `.AppImage`, source `.tar.gz`), Windows (portable `.zip` & NSIS installer `.exe`), and macOS (`.dmg`), builds and publishes the Docker image to `ghcr.io/lord3nd3r/fairweather` and saves it as a `.tar.gz` image archive, generates `SHA256SUMS.txt`, and attaches them to a GitHub Release when a version tag (e.g. `git tag v1.2.0 && git push origin v1.2.0`) is pushed.

@@ -228,28 +228,45 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          KEYSTORE_FILE="$RUNNER_TEMP/fairweather-release.jks"
-          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_FILE"
+          set -euo pipefail
+          KEYSTORE_FILE="$RUNNER_TEMP/fairweather-release.p12"
+          if [[ -n "$KEYSTORE_B64" || -n "$KEYSTORE_PASS" || -n "$KEY_ALIAS" || -n "$KEY_PASS" ]]; then
+            if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASS" || -z "$KEY_ALIAS" || -z "$KEY_PASS" ]]; then
+              echo "::error::Android signing secrets are only partially configured. Set all of ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD."
+              exit 1
+            fi
+            # Accept both single-line and line-wrapped base64.
+            printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            if ! keytool -list -keystore "$KEYSTORE_FILE" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASS >/dev/null 2>&1; then
+              echo "::error::Could not open the Android release keystore with the configured password and alias."
+              exit 1
+            fi
             echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
-            echo "Using repository release keystore."
+            echo "persistent=true" >> "$GITHUB_OUTPUT"
+            echo "Using the persistent repository release keystore."
           else
-            EPHEMERAL_PASS="fairweather-ci-release"
-            keytool -genkeypair -v \
+            if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+              echo "::error::ANDROID_KEYSTORE_* secrets are not configured; refusing to publish a release APK signed with a temporary key."
+              exit 1
+            fi
+            EPHEMERAL_PASS="$(openssl rand -hex 16)"
+            keytool -genkeypair \
               -keystore "$KEYSTORE_FILE" \
               -storepass "$EPHEMERAL_PASS" \
               -keypass "$EPHEMERAL_PASS" \
               -alias fairweather \
-              -keyalg RSA -keysize 2048 -validity 10000 \
+              -keyalg RSA -keysize 2048 -validity 30 \
               -dname "CN=Fairweather, O=lord3nd3r, C=US" >/dev/null 2>&1
             echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "ANDROID_KEYSTORE_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_ALIAS=fairweather" >> "$GITHUB_ENV"
             echo "ANDROID_KEY_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
-            echo "Generated ephemeral release keystore (set ANDROID_KEYSTORE_* secrets for persistent upgrade signing)."
+            echo "persistent=false" >> "$GITHUB_OUTPUT"
+            echo "No ANDROID_KEYSTORE_* secrets configured; generated a temporary keystore for this non-release build."
           fi
 
       - name: Test & Build Signed Release APK
@@ -263,8 +280,20 @@ jobs:
           VERSION="${{ steps.meta.outputs.version }}"
           mkdir -p android-dist
           cp android/app/build/outputs/apk/release/app-release.apk "android-dist/fairweather-$VERSION-android.apk"
+          APK="android-dist/fairweather-$VERSION-android.apk"
           APKSIGNER="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
-          "$APKSIGNER" verify --verbose "android-dist/fairweather-$VERSION-android.apk"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          if [[ "${{ steps.signing.outputs.persistent }}" == "true" ]]; then
+            APK_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr 'A-F' 'a-f')"
+            KS_CERT="$(keytool -list -v -keystore "$ANDROID_KEYSTORE_PATH" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d ':' | tr 'A-F' 'a-f')"
+            echo "APK signer certificate SHA-256: $APK_CERT"
+            echo "Keystore certificate SHA-256:   $KS_CERT"
+            if [[ -z "$APK_CERT" || "$APK_CERT" != "$KS_CERT" ]]; then
+              echo "::error::Release APK is not signed by the persistent repository keystore."
+              exit 1
+            fi
+            echo "Release APK is signed by the persistent repository keystore."
+          fi
           ls -lh android-dist
 
       - uses: actions/upload-artifact@v4

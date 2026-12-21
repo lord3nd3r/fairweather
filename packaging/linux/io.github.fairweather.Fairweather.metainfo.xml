@@ -22,6 +22,11 @@
     <category>Utility</category>
   </categories>
   <releases>
+    <release version="1.2.0" date="2026-12-21">
+      <description>
+        <p>Adds the native Fairweather app for Android, available as a directly installable APK on GitHub Releases, and adds donate links to the project README.</p>
+      </description>
+    </release>
     <release version="1.1.1" date="2026-12-20">
       <description>
         <p>Fixes the NOAA SWPC geomagnetic Kp index on the Space tab, which failed to parse after NOAA changed the format of its planetary K-index data.</p>

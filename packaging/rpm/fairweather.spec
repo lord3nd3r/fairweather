@@ -1,5 +1,5 @@
 Name:           fairweather
-Version:        1.1.1
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Native desktop weather client with interactive radar map and storm trackers
 License:        MIT
@@ -42,6 +42,9 @@ cp %{_sourcedir}/fairweather-%{version}/README.md ./README.md
 %{_datadir}/metainfo/io.github.fairweather.Fairweather.metainfo.xml
 
 %changelog
+* Mon Dec 21 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.0-1
+- Add the native Android app, published as a directly installable APK on GitHub Releases.
+
 * Sun Dec 20 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.1.1-1
 - Fix NOAA SWPC Kp index parsing on the Space tab for the updated planetary K-index JSON format.
 
