@@ -15,3 +15,10 @@ docs/screenshots
 .vscode
 .idea
 CMakeUserPresets.json
+
+# Desktop builds do not use Android artifacts or local signing material.
+android/
+*.jks
+*.keystore
+*.apk
+*.aab
