@@ -42,6 +42,16 @@
   .leaflet-popup-tip { background: #162033; }
   .leaflet-container { background: #0d1422; }
   body.light .leaflet-container { background: #e8eef6; }
+  /* Leaflet sets mix-blend-mode: plus-lighter on tiles (seam fix for a Chrome bug). On some
+     Android WebViews that blending drops semi-transparent overlay tiles (radar, satellite,
+     precipitation) so only the opaque basemap remains. Normal blending is safe everywhere. */
+  .leaflet-container img.leaflet-tile {
+    mix-blend-mode: normal !important;
+  }
+  /* Fallback basemap only: darken plain OpenStreetMap tiles for the dark theme. */
+  .fw-osm-dark img.leaflet-tile {
+    filter: invert(100%) hue-rotate(180deg) brightness(0.92) contrast(0.9) saturate(0.35);
+  }
 </style>
 </head>
 <body>
@@ -72,6 +82,14 @@
     attributionControl: true
   });
 
+  // Dedicated panes keep the stacking order explicit:
+  //   Esri base (210) < Esri labels (250) < radar / GIBS tiles (350) < alert polygons (overlay pane, 400).
+  map.createPane("fwBase").style.zIndex = 210;
+  map.createPane("fwLabels").style.zIndex = 250;
+  map.getPane("fwLabels").style.pointerEvents = "none";
+  map.createPane("fwWeather").style.zIndex = 350;
+  map.getPane("fwWeather").style.pointerEvents = "none";
+
   // Keep Leaflet sized correctly inside the Compose AndroidView (rotation, insets, first layout).
   function invalidateSoon() {
     setTimeout(() => { try { map.invalidateSize(false); } catch (e) {} }, 60);
@@ -84,36 +102,53 @@
   }
   invalidateSoon();
 
-  // Basemaps with graceful fallback: Carto -> OpenStreetMap -> plain background.
-  const osmTiles = () => L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  // Basemaps with graceful fallback: Esri Canvas (no API key) -> OpenStreetMap -> plain background.
+  // Esri Canvas splits each style into a Base layer (land/water/roads) and a Reference layer
+  // (city, road and place labels), so each basemap is a group of the two.
+  const ESRI = "https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/";
+  const ESRI_ATTR = "Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors, and the GIS user community";
+  function esriCanvas(style) {
+    const base = L.tileLayer(ESRI + "World_" + style + "_Base/MapServer/tile/{z}/{y}/{x}", {
+      attribution: ESRI_ATTR,
+      maxZoom: 18,
+      maxNativeZoom: 16,
+      pane: "fwBase"
+    });
+    const labels = L.tileLayer(ESRI + "World_" + style + "_Reference/MapServer/tile/{z}/{y}/{x}", {
+      maxZoom: 18,
+      maxNativeZoom: 16,
+      pane: "fwLabels"
+    });
+    const group = L.layerGroup([base, labels]);
+    group.fwBase = base;
+    return group;
+  }
+  const osmTiles = (dark) => L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     attribution: "&copy; OpenStreetMap contributors",
-    maxZoom: 18
+    maxZoom: 18,
+    pane: "fwBase",
+    className: dark ? "fw-osm-dark" : ""
   });
-  const darkTiles = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
-    attribution: "&copy; OSM &copy; CARTO",
-    subdomains: "abcd",
-    maxZoom: 18
-  });
-  const lightTiles = L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-    attribution: "&copy; OSM &copy; CARTO",
-    subdomains: "abcd",
-    maxZoom: 18
-  });
+  const darkTiles = esriCanvas("Dark_Gray");
+  const lightTiles = esriCanvas("Light_Gray");
+  let activeBase = darkMode ? darkTiles : lightTiles;
   let fallbackBase = null;
-  function watchBaseErrors(layer) {
+  function useFallback(layer) {
+    if (fallbackBase || activeBase !== layer || !map.hasLayer(layer)) return;
+    map.removeLayer(layer);
+    fallbackBase = osmTiles(layer === darkTiles).addTo(map);
+    fallbackBase.bringToBack();
+  }
+  function watchBaseErrors(group) {
     let errors = 0;
-    layer.on("tileerror", () => {
+    group.fwBase.on("tileerror", () => {
       errors++;
-      if (errors >= 4 && !fallbackBase && map.hasLayer(layer)) {
-        map.removeLayer(layer);
-        fallbackBase = osmTiles().addTo(map);
-        fallbackBase.bringToBack();
-      }
+      if (errors >= 4) useFallback(group);
     });
   }
   watchBaseErrors(darkTiles);
   watchBaseErrors(lightTiles);
-  (darkMode ? darkTiles : lightTiles).addTo(map);
+  activeBase.addTo(map);
   if (!darkMode) document.body.classList.add("light");
 
   const markerIcon = L.divIcon({
@@ -126,9 +161,13 @@
 
   // ---------------------------------------------------------------------
   // Radar sources
-  //   US (CONUS + AK + HI + PR): Iowa Environmental Mesonet NEXRAD mosaic,
-  //     7 frames from 50 minutes ago to live (same frames as desktop Fairweather).
-  //   Everywhere else, or if NEXRAD tiles fail: RainViewer (global).
+  //   Default everywhere: RainViewer (global composite, covers the US, Canada and the
+  //     rest of the world, ~2 h of past frames).
+  //   US fallback: Iowa Environmental Mesonet NEXRAD mosaic, 7 frames from 50 minutes
+  //     ago to live (same frames as desktop Fairweather), used only if RainViewer fails.
+  //   NEXRAD is not the default because IEM serves no CORS headers, so the page cannot
+  //     tell real radar tiles from an outage/"service unavailable" image, and NEXRAD has
+  //     no coverage of Canada.
   // ---------------------------------------------------------------------
   const IEM_FRAMES = [
     { layer: "nexrad-n0q-900913-m50m", label: "NEXRAD · -50m" },
@@ -149,9 +188,11 @@
   }
 
   function defaultSourceFor(lat, lon, cc) {
-    if (cc === "US") return "nexrad";
-    if (cc) return "rainviewer";
-    return inUsRadarBounds(lat, lon) ? "nexrad" : "rainviewer";
+    return "rainviewer";
+  }
+
+  function canUseNexrad() {
+    return countryCode === "US" || (!countryCode && inUsRadarBounds(centerLat, centerLon));
   }
 
   let radarSource = defaultSourceFor(centerLat, centerLon, countryCode);
@@ -213,7 +254,7 @@
     nexradLayers = IEM_FRAMES.map(f => {
       const layer = L.tileLayer(
         "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/" + f.layer + "/{z}/{x}/{y}.png?t=" + nexradStamp,
-        { opacity: 0.72, zIndex: 20, maxNativeZoom: 12, maxZoom: 18, attribution: "NEXRAD via Iowa Environmental Mesonet" }
+        { opacity: 0.72, pane: "fwWeather", maxNativeZoom: 12, maxZoom: 18, attribution: "NEXRAD via Iowa Environmental Mesonet" }
       );
       layer.on("tileerror", () => {
         nexradErrors++;
@@ -243,15 +284,21 @@
       rvPastCount = past.length;
       rvFrames = past.concat(nowcast);
       rvLayers.forEach(l => map.removeLayer(l));
-      rvLayers = rvFrames.map(f =>
-        L.tileLayer(rvHost + f.path + "/256/{z}/{x}/{y}/2/1_1.png", {
+      rvLayers = rvFrames.map(f => {
+        const layer = L.tileLayer(rvHost + f.path + "/256/{z}/{x}/{y}/2/1_1.png", {
           opacity: 0,
-          zIndex: 20,
+          pane: "fwWeather",
           maxNativeZoom: 7,
           maxZoom: 18,
           attribution: "RainViewer"
-        })
-      );
+        });
+        layer.on("tileerror", () => {
+          rvErrors++;
+          if (rvErrors >= 6) fallBackToNexrad();
+        });
+        layer.on("tileload", () => { rvTilesLoaded++; });
+        return layer;
+      });
       rvLoaded = rvFrames.length > 0;
       rvLoading = false;
       if (radarSource === "rainviewer") {
@@ -261,9 +308,26 @@
     } catch (e) {
       rvLoading = false;
       if (radarSource === "rainviewer") {
+        if (canUseNexrad()) { fallBackToNexrad(); return; }
         notifyHost("radar_status", { label: "Radar unavailable", count: 0, index: 0, playing: false, source: radarSource });
       }
     }
+  }
+
+  let rvErrors = 0;
+  let rvTilesLoaded = 0;
+  let rvFellBack = false;
+  function fallBackToNexrad() {
+    if (rvFellBack || radarSource !== "rainviewer" || !canUseNexrad()) return;
+    rvFellBack = true;
+    stopPlayback();
+    hideAllRadarLayers();
+    radarSource = "nexrad";
+    nexradFellBack = true; // do not bounce back to the failed RainViewer
+    nexradStamp = Date.now();
+    buildNexradLayers();
+    frameIndex = nexradLayers.length - 1;
+    showFrame(frameIndex);
   }
 
   function showFrame(idx) {
@@ -346,6 +410,7 @@
       buildNexradLayers();
       showFrame(Math.min(frameIndex, nexradLayers.length - 1));
     } else {
+      rvErrors = 0;
       loadRainViewer(true);
     }
     invalidateSoon();
@@ -379,7 +444,7 @@
     return L.tileLayer(
       "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/" + layerName +
       "/default/" + timeStr + "/GoogleMapsCompatible_Level" + maxLevel + "/{z}/{y}/{x}.png",
-      { opacity: 0.6, maxNativeZoom: maxLevel, maxZoom: 18, zIndex: 18, attribution: "NASA GIBS" }
+      { opacity: 0.6, maxNativeZoom: maxLevel, maxZoom: 18, pane: "fwWeather", attribution: "NASA GIBS" }
     );
   }
 
@@ -402,29 +467,167 @@
     return String(s || "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
-  async function loadAlertsOverlay() {
-    overlays.alerts.clearLayers();
-    try {
-      const resp = await fetch(
-        "https://api.weather.gov/alerts/active?status=actual&point=" +
-        centerLat.toFixed(4) + "," + centerLon.toFixed(4)
-      );
-      const data = await resp.json();
-      if (data && data.features) {
-        L.geoJSON(data, {
-          style: f => {
-            const sev = (f.properties && f.properties.severity) || "";
-            const color = sev === "Extreme" ? "#ef4444" : sev === "Severe" ? "#f97316" : "#eab308";
-            return { color, weight: 2, fillOpacity: 0.22 };
-          },
-          onEachFeature: (f, layer) => {
-            const p = f.properties || {};
-            layer.bindPopup("<b>" + escapeHtml(p.event || "Weather Alert") + "</b><br/>" + escapeHtml(p.headline || ""));
-          }
-        }).addTo(overlays.alerts);
-      }
-    } catch (e) {}
+  // NWS alerts: most active alerts (winter storms, advisories, watches...) are issued for
+  // forecast/county zones and carry geometry: null, so they must be drawn from the zone shapes.
+  // Only alerts whose area intersects the current map view (plus a margin) are drawn, which keeps
+  // the number of zone downloads small. Zone shapes are cached for the session.
+  const zoneGeometryCache = {};
+  let alertsRequestId = 0;
+
+  function alertStyle(f) {
+    const sev = (f.properties && f.properties.severity) || "";
+    const color = sev === "Extreme" ? "#ef4444" : sev === "Severe" ? "#f97316" : "#eab308";
+    return { color, weight: 2, fillOpacity: 0.22 };
   }
+
+  function bindAlertPopup(feature, layer) {
+    const p = feature.properties || {};
+    layer.bindPopup("<b>" + escapeHtml(p.event || "Weather Alert") + "</b><br/>" + escapeHtml(p.headline || ""));
+  }
+
+  function geometryBounds(geom) {
+    let minLat = 90, maxLat = -90, minLon = 180, maxLon = -180, any = false;
+    function walk(c) {
+      if (!Array.isArray(c)) return;
+      if (typeof c[0] === "number" && typeof c[1] === "number") {
+        any = true;
+        minLon = Math.min(minLon, c[0]); maxLon = Math.max(maxLon, c[0]);
+        minLat = Math.min(minLat, c[1]); maxLat = Math.max(maxLat, c[1]);
+        return;
+      }
+      c.forEach(walk);
+    }
+    if (geom && geom.coordinates) walk(geom.coordinates);
+    return any ? L.latLngBounds([minLat, minLon], [maxLat, maxLon]) : null;
+  }
+
+  async function fetchZoneGeometry(url) {
+    if (zoneGeometryCache[url] !== undefined) return zoneGeometryCache[url];
+    try {
+      const resp = await fetch(url, { headers: { "Accept": "application/geo+json" } });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const data = await resp.json();
+      zoneGeometryCache[url] = data && data.geometry ? data.geometry : null;
+    } catch (e) {
+      return null; // retry next time
+    }
+    return zoneGeometryCache[url];
+  }
+
+  async function mapWithLimit(items, limit, fn) {
+    const results = new Array(items.length);
+    let next = 0;
+    async function worker() {
+      while (next < items.length) {
+        const i = next++;
+        results[i] = await fn(items[i], i);
+      }
+    }
+    const workers = [];
+    for (let i = 0; i < Math.min(limit, items.length); i++) workers.push(worker());
+    await Promise.all(workers);
+    return results;
+  }
+
+  // Approximate bounds [south, west, north, east] for NWS zone prefixes (states + marine/Great Lakes).
+  const PREFIX_BOUNDS = {
+    AL:[30.1,-88.5,35.1,-84.8], AK:[51,-180,72,-129], AZ:[31.3,-114.9,37.1,-109], AR:[33,-94.7,36.5,-89.6],
+    CA:[32.4,-124.5,42.1,-114.1], CO:[36.9,-109.1,41.1,-102], CT:[40.9,-73.8,42.1,-71.7], DE:[38.4,-75.8,39.9,-75],
+    DC:[38.8,-77.2,39,-76.9], FL:[24.3,-87.7,31.1,-79.8], GA:[30.3,-85.7,35.1,-80.8], HI:[18.8,-160.3,22.3,-154.7],
+    ID:[41.9,-117.3,49.1,-111], IL:[36.9,-91.6,42.6,-87.4], IN:[37.7,-88.1,41.8,-84.7], IA:[40.3,-96.7,43.6,-90.1],
+    KS:[36.9,-102.1,40.1,-94.5], KY:[36.4,-89.6,39.2,-81.9], LA:[28.8,-94.1,33.1,-88.7], ME:[42.9,-71.1,47.5,-66.8],
+    MD:[37.8,-79.5,39.8,-75], MA:[41.2,-73.6,42.9,-69.8], MI:[41.6,-90.5,48.4,-82.1], MN:[43.4,-97.3,49.4,-89.4],
+    MS:[30.1,-91.7,35,-88], MO:[35.9,-95.8,40.7,-89], MT:[44.3,-116.1,49.1,-104], NE:[39.9,-104.1,43.1,-95.3],
+    NV:[35,-120,42.1,-114], NH:[42.6,-72.6,45.4,-70.5], NJ:[38.8,-75.6,41.4,-73.8], NM:[31.3,-109.1,37.1,-103],
+    NY:[40.4,-79.8,45.1,-71.8], NC:[33.7,-84.4,36.6,-75.4], ND:[45.9,-104.1,49.1,-96.5], OH:[38.3,-84.9,42.4,-80.5],
+    OK:[33.6,-103.1,37.1,-94.4], OR:[41.9,-124.7,46.3,-116.4], PA:[39.7,-80.6,42.3,-74.6], RI:[41.1,-71.9,42.1,-71.1],
+    SC:[32,-83.4,35.3,-78.5], SD:[42.4,-104.1,46,-96.4], TN:[34.9,-90.4,36.7,-81.6], TX:[25.8,-106.7,36.6,-93.5],
+    UT:[36.9,-114.1,42.1,-109], VT:[42.7,-73.5,45.1,-71.4], VA:[36.5,-83.7,39.5,-75.2], WA:[45.5,-124.9,49.1,-116.9],
+    WV:[37.1,-82.7,40.7,-77.7], WI:[42.4,-92.9,47.1,-86.7], WY:[40.9,-111.1,45.1,-104], PR:[17.8,-67.3,18.6,-65.2],
+    VI:[17.6,-65.1,18.5,-64.5], GU:[13.2,144.6,13.7,145],
+    PZ:[28,-130,50,-116], PK:[50,-180,62,-130], PH:[17,-162,24,-153], PM:[5,143,16,146], PS:[17.5,-68.2,18.8,-64.5],
+    GM:[24,-97.8,30.5,-81], AM:[27,-81.8,36.6,-74.5], AN:[35.5,-76,45.5,-66],
+    LE:[41.3,-83.6,43,-78.8], LH:[43,-84.9,46.2,-82.3], LM:[41.5,-88.2,46.2,-84.7], LS:[46.3,-92.2,49,-84.3],
+    LO:[43.2,-79.9,44.3,-76], LC:[41,-88,49,-76], SL:[43.9,-76.9,45.1,-74.6]
+  };
+
+  function prefixMayIntersect(prefix, view) {
+    const b = PREFIX_BOUNDS[prefix];
+    if (!b) return true; // unknown prefix: keep it rather than hide an alert
+    return view.intersects(L.latLngBounds([b[0] - 1, b[1] - 1], [b[2] + 1, b[3] + 1]));
+  }
+
+  async function fetchAlertsJson(attempt) {
+    try {
+      const resp = await fetch("https://api.weather.gov/alerts/active?status=actual", { cache: "no-store" });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      return await resp.json();
+    } catch (e) {
+      if (attempt >= 2) throw e;
+      await new Promise(r => setTimeout(r, 1200 * (attempt + 1)));
+      return fetchAlertsJson(attempt + 1);
+    }
+  }
+
+  async function loadAlertsOverlay() {
+    const requestId = ++alertsRequestId;
+    // Build into a fresh group and swap it in only on success, so a failed refresh keeps
+    // the alerts that are already drawn.
+    const next = L.layerGroup();
+    try {
+      const data = await fetchAlertsJson(0);
+      if (requestId !== alertsRequestId) return;
+      const features = (data && data.features) || [];
+      const view = map.getBounds().pad(0.35);
+
+      // Alerts that already include a polygon.
+      features.forEach(f => {
+        if (!f.geometry) return;
+        const b = geometryBounds(f.geometry);
+        if (b && !view.intersects(b)) return;
+        L.geoJSON(f, { style: alertStyle, onEachFeature: bindAlertPopup }).addTo(next);
+      });
+
+      // Zone-based alerts: download each distinct zone once, then attach it to every alert using it.
+      const zoneToAlerts = {};
+      features.forEach(f => {
+        if (f.geometry) return;
+        const zones = (f.properties && f.properties.affectedZones) || [];
+        zones.forEach(z => {
+          if (typeof z !== "string" || z.indexOf("https://api.weather.gov/zones/") !== 0) return;
+          (zoneToAlerts[z] = zoneToAlerts[z] || []).push(f);
+        });
+      });
+      // Skip zones whose state/marine prefix cannot intersect the view, so a zoomed-in view
+      // does not download hundreds of zone shapes from across the country.
+      const zoneUrls = Object.keys(zoneToAlerts).filter(u => prefixMayIntersect(u.split("/").pop().slice(0, 2), view));
+      await mapWithLimit(zoneUrls, 4, async (url) => {
+        const geom = await fetchZoneGeometry(url);
+        if (!geom || requestId !== alertsRequestId) return;
+        const b = geometryBounds(geom);
+        if (b && !view.intersects(b)) return;
+        zoneToAlerts[url].forEach(f => {
+          L.geoJSON({ type: "Feature", geometry: geom, properties: f.properties },
+            { style: alertStyle, onEachFeature: bindAlertPopup }).addTo(next);
+        });
+      });
+      if (requestId !== alertsRequestId) return;
+      overlays.alerts.clearLayers();
+      next.getLayers().forEach(l => overlays.alerts.addLayer(l));
+    } catch (e) {
+      // Keep previously drawn alerts; try again shortly if the overlay is still enabled.
+      if (requestId === alertsRequestId && enabledOverlays.alerts) {
+        setTimeout(() => { if (enabledOverlays.alerts && requestId === alertsRequestId) loadAlertsOverlay(); }, 8000);
+      }
+    }
+  }
+
+  let alertsMoveTimer = null;
+  map.on("moveend", () => {
+    if (!enabledOverlays.alerts) return;
+    clearTimeout(alertsMoveTimer);
+    alertsMoveTimer = setTimeout(() => { if (enabledOverlays.alerts) loadAlertsOverlay(); }, 400);
+  });
 
   async function loadAuroraOverlay() {
     overlays.aurora.clearLayers();
@@ -520,14 +723,14 @@
   window.fwSetTheme = function(isDark) {
     darkMode = !!isDark;
     if (fallbackBase) { map.removeLayer(fallbackBase); fallbackBase = null; }
+    map.removeLayer(darkTiles);
+    map.removeLayer(lightTiles);
+    activeBase = darkMode ? darkTiles : lightTiles;
+    activeBase.addTo(map);
     if (darkMode) {
-      map.removeLayer(lightTiles);
-      darkTiles.addTo(map);
       document.body.classList.remove("light");
       document.body.style.background = "#0d1422";
     } else {
-      map.removeLayer(darkTiles);
-      lightTiles.addTo(map);
       document.body.classList.add("light");
       document.body.style.background = "#eef4fb";
     }
