@@ -284,7 +284,7 @@ fun MoonPhaseGraphic(
     }
 }
 
-enum class DonateBrand { PAYPAL, CASHAPP, VENMO, BITCOIN }
+enum class DonateBrand { CASHAPP, VENMO, BITCOIN }
 
 @Composable
 fun DonateBrandIcon(
@@ -298,23 +298,6 @@ fun DonateBrandIcon(
         val h = this.size.height
         val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         when (brand) {
-            DonateBrand.PAYPAL -> {
-                // Stylized layered P monogram
-                val p = Path().apply {
-                    moveTo(w * 0.28f, h * 0.84f)
-                    lineTo(w * 0.40f, h * 0.18f)
-                    lineTo(w * 0.66f, h * 0.18f)
-                    cubicTo(w * 0.82f, h * 0.18f, w * 0.84f, h * 0.48f, w * 0.62f, h * 0.50f)
-                    lineTo(w * 0.36f, h * 0.50f)
-                }
-                drawPath(p, accentColor, style = stroke)
-                val p2 = Path().apply {
-                    moveTo(w * 0.46f, h * 0.64f)
-                    lineTo(w * 0.68f, h * 0.64f)
-                    cubicTo(w * 0.80f, h * 0.64f, w * 0.82f, h * 0.38f, w * 0.68f, h * 0.36f)
-                }
-                drawPath(p2, accentColor.copy(alpha = 0.6f), style = stroke)
-            }
             DonateBrand.CASHAPP -> {
                 // Clean $ glyph
                 drawLine(accentColor, Offset(w * 0.5f, h * 0.14f), Offset(w * 0.5f, h * 0.86f), w * 0.1f, StrokeCap.Round)

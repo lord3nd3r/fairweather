@@ -237,18 +237,11 @@ fun SettingsSheet(
                         )
                     }
 
-                    // 2x2 Pro Brand-Accented Material 3 Tonal Donate Cards
+                    // Pro Brand-Accented Material 3 Tonal Donate Cards
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        DonateCard(
-                            brand = DonateBrand.PAYPAL,
-                            label = "PayPal",
-                            accent = Color(0xFF0070BA),
-                            onClick = { openUrl("https://3nd3r.net/paypal") },
-                            modifier = Modifier.weight(1f)
-                        )
                         DonateCard(
                             brand = DonateBrand.CASHAPP,
                             label = "Cash App",
@@ -256,11 +249,6 @@ fun SettingsSheet(
                             onClick = { openUrl("https://3nd3r.net/cashapp") },
                             modifier = Modifier.weight(1f)
                         )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
                         DonateCard(
                             brand = DonateBrand.VENMO,
                             label = "Venmo",
