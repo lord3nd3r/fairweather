@@ -15,3 +15,13 @@ CMakeUserPresets.json
 /fairweather-map-local.png
 /fairweather-map-us.png
 /fairweather-icon-256.png
+
+# Android build artifacts & signing keys
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore

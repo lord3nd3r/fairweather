@@ -44,6 +44,21 @@ Fairweather (v1.1.1) is a native cross-platform desktop weather application buil
 - **Help & Update Checker**: Built-in About dialog with version info, GitHub links, and on-demand latest-release update checks via the GitHub Releases API.
 - **Desktop Application Icons**: Original icons for Linux (hicolor PNG 16–512 + scalable SVG), Windows (`.ico`), and macOS (`.icns`).
 
+## Android App
+
+Fairweather includes a native Android app (Kotlin + Jetpack Compose + Material 3) under [`android/`](android/) with current conditions, 24-hour temperature & precipitation chart, sunrise/sunset daylight arc, 7-day forecast, interactive Leaflet radar & satellite overlays, Air Quality & Marine conditions, NOAA SWPC Kp space weather & lunar phase, GPS current location, optional **Abuse Me** commentary, and in-app GitHub release update checks.
+
+### Direct APK Install
+1. Download `fairweather-<version>-android.apk` from the [GitHub Releases](https://github.com/lord3nd3r/fairweather/releases) page on your Android phone (Android 8.0+ / API 26+).
+2. Open the downloaded `.apk` and allow installs from your browser/file manager if prompted.
+
+### Building Locally
+```bash
+cd android
+./gradlew testDebugUnitTest assembleDebug
+```
+To sign a release APK locally (or configure persistent upgrade signing in GitHub Actions), set `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` (or `ANDROID_KEYSTORE_BASE64` plus the three values as repository secrets) and run `./gradlew assembleRelease`.
+
 ## Public Data Sources
 
 - **OpenStreetMap** (`tile.openstreetmap.org`): Base map tiles (© OpenStreetMap contributors).

@@ -193,9 +193,88 @@ jobs:
           name: docker-artifacts
           path: docker-dist/fairweather-*-docker-amd64.tar.gz
 
+
+  android:
+    name: Android (Signed APK)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Determine version
+        id: meta
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(sed -n 's/^project(Fairweather VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Version: $VERSION"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare release signing keystore
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="$RUNNER_TEMP/fairweather-release.jks"
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_FILE"
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "Using repository release keystore."
+          else
+            EPHEMERAL_PASS="fairweather-ci-release"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_FILE" \
+              -storepass "$EPHEMERAL_PASS" \
+              -keypass "$EPHEMERAL_PASS" \
+              -alias fairweather \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Fairweather, O=lord3nd3r, C=US" >/dev/null 2>&1
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=fairweather" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
+            echo "Generated ephemeral release keystore (set ANDROID_KEYSTORE_* secrets for persistent upgrade signing)."
+          fi
+
+      - name: Test & Build Signed Release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleRelease -PversionName="${{ steps.meta.outputs.version }}"
+
+      - name: Package & Verify Signed APK
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          mkdir -p android-dist
+          cp android/app/build/outputs/apk/release/app-release.apk "android-dist/fairweather-$VERSION-android.apk"
+          APKSIGNER="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
+          "$APKSIGNER" verify --verbose "android-dist/fairweather-$VERSION-android.apk"
+          ls -lh android-dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: android-dist/fairweather-*-android.apk
+
   publish-release:
     name: Attach Artifacts to GitHub Release
-    needs: [linux, windows, macos, docker]
+    needs: [linux, windows, macos, docker, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:

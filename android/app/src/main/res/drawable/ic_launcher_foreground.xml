@@ -1,0 +1,44 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Sun rays -->
+    <path
+        android:pathData="M42,24 L42,28.5 M24,42 L28.5,42 M29,29 L32.2,32.2 M55,29 L51.8,32.2 M29,55 L32.2,51.8"
+        android:strokeColor="#FFFFC82C"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round" />
+    <!-- Sun disc -->
+    <path android:pathData="M42,31.5 A10.5,10.5 0 1,1 41.99,31.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="39"
+                android:centerY="38"
+                android:gradientRadius="14">
+                <item android:offset="0" android:color="#FFFFF294" />
+                <item android:offset="0.65" android:color="#FFFFBD24" />
+                <item android:offset="1" android:color="#FFF0820C" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Cloud -->
+    <path
+        android:pathData="M35,76 H73 A11,11 0 0,0 74.5,54.2 A15,15 0 0,0 46.5,47.8 A12.5,12.5 0 0,0 33.5,58 A9.8,9.8 0 0,0 35,76 Z"
+        android:strokeColor="#FFB8CDE4"
+        android:strokeWidth="1.4">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="46"
+                android:endX="54"
+                android:endY="76">
+                <item android:offset="0" android:color="#FFFFFFFF" />
+                <item android:offset="1" android:color="#FFD0E0F2" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
+<title>Fairweather Radar</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  html, body, #map {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: #0d1422;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  .leaflet-control-attribution {
+    font-size: 9px !important;
+    background: rgba(13, 20, 34, 0.72) !important;
+    color: #94a3b8 !important;
+    border-radius: 6px 0 0 0;
+  }
+  .leaflet-control-attribution a { color: #7dd3fc !important; }
+  .leaflet-popup-content-wrapper {
+    background: #162033;
+    color: #e2e8f0;
+    border: 1px solid #2b3c58;
+    border-radius: 12px;
+  }
+  .leaflet-popup-tip { background: #162033; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script>
+  const params = new URLSearchParams(window.location.search);
+  let centerLat = parseFloat(params.get("lat")) || 47.6062;
+  let centerLon = parseFloat(params.get("lon")) || -122.3321;
+  let darkMode = params.get("dark") !== "0";
+
+  const map = L.map("map", {
+    center: [centerLat, centerLon],
+    zoom: 7,
+    zoomControl: false,
+    attributionControl: true
+  });
+
+  const darkTiles = L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", {
+    attribution: "&copy; OSM &copy; CARTO",
+    subdomains: "abcd",
+    maxZoom: 18
+  });
+  const lightTiles = L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
+    attribution: "&copy; OSM &copy; CARTO",
+    subdomains: "abcd",
+    maxZoom: 18
+  });
+  (darkMode ? darkTiles : lightTiles).addTo(map);
+
+  const markerIcon = L.divIcon({
+    className: "fw-pin",
+    html: '<div style="width:14px;height:14px;border-radius:50%;background:#38bdf8;border:2.5px solid #ffffff;box-shadow:0 0 10px rgba(56,189,248,0.85);"></div>',
+    iconSize: [14, 14],
+    iconAnchor: [7, 7]
+  });
+  const locationMarker = L.marker([centerLat, centerLon], { icon: markerIcon }).addTo(map);
+
+  // RainViewer Radar State
+  let rvHost = "https://tilecache.rainviewer.com";
+  let rvFrames = [];
+  let rvLayers = [];
+  let rvIndex = -1;
+  let rvPlaying = false;
+  let rvTimer = null;
+  let radarEnabled = true;
+
+  // Overlay layers
+  const overlays = {
+    alerts: L.layerGroup(),
+    gibsIr: null,
+    gibsImerg: null,
+    gibsSnow: null,
+    aurora: L.layerGroup(),
+    hazards: L.layerGroup()
+  };
+  const enabledOverlays = {
+    radar: true,
+    alerts: false,
+    gibsIr: false,
+    gibsImerg: false,
+    gibsSnow: false,
+    aurora: false,
+    hazards: false
+  };
+
+  function notifyHost(event, payload) {
+    try {
+      if (window.FairweatherBridge && window.FairweatherBridge.onMapEvent) {
+        window.FairweatherBridge.onMapEvent(event, JSON.stringify(payload || {}));
+      }
+    } catch (e) {}
+  }
+
+  function formatFrameTime(unixSec) {
+    const d = new Date(unixSec * 1000);
+    return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+
+  async function loadRainViewer() {
+    try {
+      const resp = await fetch("https://api.rainviewer.com/public/weather-maps.json");
+      const data = await resp.json();
+      rvHost = data.host || rvHost;
+      const past = (data.radar && data.radar.past) || [];
+      const nowcast = (data.radar && data.radar.nowcast) || [];
+      rvFrames = past.concat(nowcast);
+      rvLayers.forEach(l => map.removeLayer(l));
+      rvLayers = rvFrames.map(f =>
+        L.tileLayer(rvHost + f.path + "/256/{z}/{x}/{y}/2/1_1.png", {
+          opacity: 0,
+          zIndex: 20,
+          maxNativeZoom: 7,
+          maxZoom: 18,
+          attribution: "RainViewer"
+        })
+      );
+      if (rvFrames.length > 0) {
+        const latestPastIdx = Math.max(0, past.length - 1);
+        showRadarFrame(latestPastIdx);
+      }
+    } catch (e) {
+      notifyHost("radar_status", { label: "Radar unavailable", count: 0, index: 0 });
+    }
+  }
+
+  function showRadarFrame(idx) {
+    if (!rvFrames.length) return;
+    rvIndex = ((idx % rvFrames.length) + rvFrames.length) % rvFrames.length;
+    rvLayers.forEach((l, i) => {
+      if (radarEnabled && i === rvIndex) {
+        if (!map.hasLayer(l)) l.addTo(map);
+        l.setOpacity(0.68);
+      } else {
+        l.setOpacity(0);
+      }
+    });
+    const frame = rvFrames[rvIndex];
+    const nowSec = Math.floor(Date.now() / 1000);
+    const suffix = frame.time > nowSec ? " (Forecast)" : "";
+    notifyHost("radar_status", {
+      label: formatFrameTime(frame.time) + suffix,
+      count: rvFrames.length,
+      index: rvIndex,
+      playing: rvPlaying
+    });
+  }
+
+  window.fwTogglePlay = function() {
+    if (!rvFrames.length) return;
+    rvPlaying = !rvPlaying;
+    if (rvPlaying) {
+      if (!radarEnabled) window.fwSetOverlay("radar", true);
+      rvTimer = setInterval(() => showRadarFrame(rvIndex + 1), 650);
+    } else {
+      clearInterval(rvTimer);
+      rvTimer = null;
+    }
+    notifyHost("radar_status", {
+      label: rvFrames[rvIndex] ? formatFrameTime(rvFrames[rvIndex].time) : "",
+      count: rvFrames.length,
+      index: rvIndex,
+      playing: rvPlaying
+    });
+  };
+
+  window.fwStepFrame = function(delta) {
+    if (rvPlaying) window.fwTogglePlay();
+    showRadarFrame(rvIndex + delta);
+  };
+
+  window.fwSeekFrame = function(index) {
+    if (rvPlaying) window.fwTogglePlay();
+    showRadarFrame(index);
+  };
+
+  function utcDateYesterday() {
+    const d = new Date(Date.now() - 86400000);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function buildGibsLayer(layerName, timeStr, maxLevel) {
+    return L.tileLayer(
+      "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/" + layerName +
+      "/default/" + timeStr + "/GoogleMapsCompatible_Level" + maxLevel + "/{z}/{y}/{x}.png",
+      { opacity: 0.6, maxNativeZoom: maxLevel, maxZoom: 18, zIndex: 18, attribution: "NASA GIBS" }
+    );
+  }
+
+  function gibsIrLayerForLon(lon) {
+    const sats = [
+      { subLon: -75.2, layer: "GOES-East_ABI_Band13_Clean_Infrared" },
+      { subLon: -137.0, layer: "GOES-West_ABI_Band13_Clean_Infrared" },
+      { subLon: 140.7, layer: "Himawari_AHI_Band13_Clean_Infrared" }
+    ];
+    let best = sats[0], bestD = 999;
+    for (const s of sats) {
+      let d = Math.abs(lon - s.subLon) % 360;
+      if (d > 180) d = 360 - d;
+      if (d < bestD) { bestD = d; best = s; }
+    }
+    return best.layer;
+  }
+
+  async function loadAlertsOverlay() {
+    overlays.alerts.clearLayers();
+    try {
+      const resp = await fetch(
+        "https://api.weather.gov/alerts/active?status=actual&point=" +
+        centerLat.toFixed(4) + "," + centerLon.toFixed(4),
+        { headers: { "User-Agent": "Fairweather-Android/1.1.1" } }
+      );
+      const data = await resp.json();
+      if (data && data.features) {
+        L.geoJSON(data, {
+          style: f => {
+            const sev = (f.properties && f.properties.severity) || "";
+            const color = sev === "Extreme" ? "#ef4444" : sev === "Severe" ? "#f97316" : "#eab308";
+            return { color, weight: 2, fillOpacity: 0.22 };
+          },
+          onEachFeature: (f, layer) => {
+            const p = f.properties || {};
+            layer.bindPopup("<b>" + (p.event || "Weather Alert") + "</b><br/>" + (p.headline || ""));
+          }
+        }).addTo(overlays.alerts);
+      }
+    } catch (e) {}
+  }
+
+  async function loadAuroraOverlay() {
+    overlays.aurora.clearLayers();
+    try {
+      const resp = await fetch("https://services.swpc.noaa.gov/json/ovation_aurora_latest.json");
+      const data = await resp.json();
+      const coords = data.coordinates || [];
+      for (let i = 0; i < coords.length; i += 4) {
+        const [rawLon, lat, prob] = coords[i];
+        if (prob < 15) continue;
+        const lon = rawLon > 180 ? rawLon - 360 : rawLon;
+        const color = prob >= 60 ? "#22c55e" : prob >= 35 ? "#34d399" : "#10b981";
+        L.circleMarker([lat, lon], {
+          radius: 5, stroke: false, fillColor: color, fillOpacity: Math.min(0.65, prob / 110)
+        }).addTo(overlays.aurora);
+      }
+    } catch (e) {}
+  }
+
+  async function loadHazardsOverlay() {
+    overlays.hazards.clearLayers();
+    try {
+      const [eonetResp, usgsResp] = await Promise.all([
+        fetch("https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=40"),
+        fetch("https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&minmagnitude=4.0&limit=40")
+      ]);
+      const eonet = await eonetResp.json();
+      (eonet.events || []).forEach(ev => {
+        const g = ev.geometry && ev.geometry[ev.geometry.length - 1];
+        if (g && g.type === "Point" && Array.isArray(g.coordinates)) {
+          const [lon, lat] = g.coordinates;
+          L.circleMarker([lat, lon], {
+            radius: 6, color: "#fb923c", fillColor: "#f97316", fillOpacity: 0.75, weight: 1.5
+          }).bindPopup("<b>" + ev.title + "</b><br/>NASA EONET").addTo(overlays.hazards);
+        }
+      });
+      const usgs = await usgsResp.json();
+      (usgs.features || []).forEach(f => {
+        const [lon, lat] = f.geometry.coordinates;
+        const mag = f.properties.mag || 0;
+        L.circleMarker([lat, lon], {
+          radius: Math.max(4, mag * 1.4), color: "#facc15", fillColor: "#eab308", fillOpacity: 0.7, weight: 1.5
+        }).bindPopup("<b>M" + mag.toFixed(1) + " Earthquake</b><br/>" + (f.properties.place || "")).addTo(overlays.hazards);
+      });
+    } catch (e) {}
+  }
+
+  window.fwSetOverlay = function(key, enabled) {
+    enabledOverlays[key] = !!enabled;
+    if (key === "radar") {
+      radarEnabled = !!enabled;
+      if (!radarEnabled && rvPlaying) window.fwTogglePlay();
+      rvLayers.forEach((l, i) => {
+        if (radarEnabled && i === rvIndex) {
+          if (!map.hasLayer(l)) l.addTo(map);
+          l.setOpacity(0.68);
+        } else {
+          l.setOpacity(0);
+        }
+      });
+    } else if (key === "alerts") {
+      if (enabled) { overlays.alerts.addTo(map); loadAlertsOverlay(); }
+      else { map.removeLayer(overlays.alerts); }
+    } else if (key === "gibsIr") {
+      if (overlays.gibsIr) map.removeLayer(overlays.gibsIr);
+      if (enabled) {
+        const layer = gibsIrLayerForLon(centerLon);
+        overlays.gibsIr = buildGibsLayer(layer, utcDateYesterday(), 6).addTo(map);
+      }
+    } else if (key === "gibsImerg") {
+      if (overlays.gibsImerg) map.removeLayer(overlays.gibsImerg);
+      if (enabled) {
+        overlays.gibsImerg = buildGibsLayer("IMERG_Precipitation_Rate", utcDateYesterday(), 6).addTo(map);
+      }
+    } else if (key === "gibsSnow") {
+      if (overlays.gibsSnow) map.removeLayer(overlays.gibsSnow);
+      if (enabled) {
+        overlays.gibsSnow = buildGibsLayer("MODIS_Terra_NDSI_Snow_Cover", utcDateYesterday(), 8).addTo(map);
+      }
+    } else if (key === "aurora") {
+      if (enabled) { overlays.aurora.addTo(map); loadAuroraOverlay(); }
+      else { map.removeLayer(overlays.aurora); }
+    } else if (key === "hazards") {
+      if (enabled) { overlays.hazards.addTo(map); loadHazardsOverlay(); }
+      else { map.removeLayer(overlays.hazards); }
+    }
+  };
+
+  window.fwSetLocation = function(lat, lon, name) {
+    centerLat = lat;
+    centerLon = lon;
+    locationMarker.setLatLng([lat, lon]);
+    if (name) locationMarker.bindPopup("<b>" + name + "</b>");
+    map.setView([lat, lon], 7, { animate: true });
+    if (enabledOverlays.alerts) loadAlertsOverlay();
+  };
+
+  window.fwSetTheme = function(isDark) {
+    darkMode = !!isDark;
+    if (darkMode) {
+      map.removeLayer(lightTiles);
+      darkTiles.addTo(map);
+      document.body.style.background = "#0d1422";
+    } else {
+      map.removeLayer(darkTiles);
+      lightTiles.addTo(map);
+      document.body.style.background = "#eef4fb";
+    }
+  };
+
+  window.fwRecenter = function() {
+    map.setView([centerLat, centerLon], 7, { animate: true });
+  };
+
+  loadRainViewer();
+</script>
+</body>
+</html>
