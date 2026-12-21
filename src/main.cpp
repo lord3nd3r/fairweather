@@ -20,7 +20,7 @@ int main(int argc, char* argv[]) {
     parser.addVersionOption();
 
     QCommandLineOption minimizedOpt({"m", "minimized"}, "Start minimized to the system tray.");
-    QCommandLineOption tabOpt("tab", "Open directly to a specific tab index (0..5).", "index");
+    QCommandLineOption tabOpt("tab", "Open directly to a specific tab index (0..7).", "index");
     QCommandLineOption mapViewOpt("map-view", "Initial interactive map view: local or us.", "mode");
     QCommandLineOption exportIconsOpt("export-icons", "Export standard hicolor PNG app icons into <dir> and exit.", "dir");
     parser.addOption(minimizedOpt);

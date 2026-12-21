@@ -7,6 +7,7 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
@@ -44,9 +45,16 @@ SettingsDialog::SettingsDialog(const AppSettings& current, QWidget* parent)
     }
     form->addRow("Appearance theme:", m_themeCombo);
 
+    m_nasaKeyEdit = new QLineEdit();
+    m_nasaKeyEdit->setEchoMode(QLineEdit::PasswordEchoOnEdit);
+    m_nasaKeyEdit->setPlaceholderText("DEMO_KEY (default — free key at api.nasa.gov)");
+    m_nasaKeyEdit->setToolTip("Optional personal NASA API key for InSight Mars Weather (never logged)");
+    m_nasaKeyEdit->setText(current.nasaApiKey);
+    form->addRow("NASA API key (optional):", m_nasaKeyEdit);
+
     mainLayout->addLayout(form);
 
-    m_notifyCheck = new QCheckBox("Show desktop notifications for US weather alerts");
+    m_notifyCheck = new QCheckBox("Show desktop notifications for regional weather alerts (US / CA / DE)");
     m_notifyCheck->setChecked(current.notificationsEnabled);
     mainLayout->addWidget(m_notifyCheck);
 
@@ -93,6 +101,7 @@ AppSettings SettingsDialog::updatedSettings() const {
     s.closeToTray = m_closeToTrayCheck->isChecked();
     s.startMinimized = m_startMinimizedCheck->isChecked();
     s.snarkyMode = m_snarkyCheck->isChecked();
+    s.nasaApiKey = m_nasaKeyEdit->text().trimmed();
     return s;
 }
 

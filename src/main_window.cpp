@@ -60,6 +60,10 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_client, &WeatherClient::alertsReady, this, &MainWindow::onAlertsReady);
     connect(m_client, &WeatherClient::radarStationDiscovered, this, &MainWindow::onRadarStationDiscovered);
     connect(m_client, &WeatherClient::mediaImageReady, this, &MainWindow::onMediaImageReady);
+    connect(m_client, &WeatherClient::airQualityReady, this, &MainWindow::onAirQualityReady);
+    connect(m_client, &WeatherClient::marineReady, this, &MainWindow::onMarineReady);
+    connect(m_client, &WeatherClient::marsWeatherReady, this, &MainWindow::onMarsWeatherReady);
+    connect(m_client, &WeatherClient::spaceWeatherReady, this, &MainWindow::onSpaceWeatherReady);
     connect(m_trackerClient, &TrackerClient::hurricaneDataReady, this,
             [this](const QVector<HurricaneStorm>&, const QVector<MapOverlayFeature>& feats, const QString& status) {
                 m_hurrStatus = status;
@@ -81,6 +85,44 @@ MainWindow::MainWindow(QWidget* parent)
     connect(m_trackerClient, &TrackerClient::rainViewerReady, this,
             [this](const RainViewerInfo& info) {
                 if (m_mapWidget) m_mapWidget->setRainViewerInfo(info);
+            });
+    connect(m_trackerClient, &TrackerClient::auroraForecastReady, this,
+            [this](const AuroraForecast& af, const QString& err) {
+                if (err.isEmpty() && m_mapWidget) {
+                    m_mapWidget->setAuroraForecast(af);
+                } else if (!err.isEmpty() && m_trackerStatusLabel) {
+                    m_trackerStatusLabel->setText(err);
+                }
+            });
+    connect(m_trackerClient, &TrackerClient::hazardsReady, this,
+            [this](const QVector<HazardEvent>&, const QVector<MapOverlayFeature>& feats, const QString& status) {
+                m_hazardsStatus = status;
+                if (m_mapWidget) m_mapWidget->setTrackerFeatures(TrackerLayer::Hazards, feats);
+                if (m_trackerStatusLabel) {
+                    m_trackerStatusLabel->setText(m_hurrStatus + "  |  " + m_sevStatus + "  |  " + m_winStatus +
+                                                  (m_hazardsStatus.isEmpty() ? QString() : "  |  " + m_hazardsStatus));
+                }
+            });
+    connect(m_trackerClient, &TrackerClient::gibsLayerTimeReady, this,
+            [this](const QString& layerId, const QString& layerName, const QString& timeStr, const QString& err) {
+                if (!err.isEmpty() || timeStr.isEmpty()) {
+                    if (m_trackerStatusLabel && !err.isEmpty()) {
+                        m_trackerStatusLabel->setText(QString("NASA GIBS (%1): %2").arg(layerId, err));
+                    }
+                    return;
+                }
+                if (!m_mapWidget) return;
+                if (layerId == "ir_clouds") {
+                    QString satName;
+                    if (const Location* loc = activeLocation()) {
+                        gibsSatelliteLayerForLongitude(loc->longitude, &satName);
+                    }
+                    m_mapWidget->setIrCloudsConfig(layerName, satName, timeStr);
+                } else if (layerId == "gibs_precip") {
+                    m_mapWidget->setGibsOverlayConfig(MapOverlayKind::GibsPrecip, layerName, timeStr);
+                } else if (layerId == "gibs_snow") {
+                    m_mapWidget->setGibsOverlayConfig(MapOverlayKind::GibsSnow, layerName, timeStr);
+                }
             });
     connect(m_refreshTimer, &QTimer::timeout, this, &MainWindow::onRefreshAllClicked);
 
@@ -170,7 +212,7 @@ void MainWindow::setupUi() {
         "border: 1px solid #ff8a80; border-radius: 6px; padding: 8px 12px; text-align: left; }"
         "QPushButton:hover { background-color: #c62828; }");
     connect(m_alertBannerBtn, &QPushButton::clicked, this, [this]() {
-        m_tabs->setCurrentIndex(4);
+        m_tabs->setCurrentIndex(m_tabAlerts);
     });
     rootLayout->addWidget(m_alertBannerBtn);
 
@@ -178,9 +220,11 @@ void MainWindow::setupUi() {
     m_tabs = new QTabWidget();
     setupOverviewTab();
     setupForecastTab();
-    setupAllLocationsTab();
+    setupExtrasTab();
     setupRadarTab();
     setupAlertsTab();
+    setupSpaceTab();
+    setupAllLocationsTab();
     setupLogTab();
     connect(m_tabs, &QTabWidget::currentChanged, this, &MainWindow::onTabChanged);
     rootLayout->addWidget(m_tabs, 1);
@@ -417,6 +461,103 @@ void MainWindow::setupForecastTab() {
     m_tabs->addTab(page, "7-Day Forecast");
 }
 
+void MainWindow::setupExtrasTab() {
+    auto* scroll = new QScrollArea();
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(12);
+
+    auto makeStatRow = [](QGridLayout* grid, int row, int colBase, const QString& label) -> QLabel* {
+        auto* k = new QLabel(label);
+        k->setStyleSheet("font-weight: bold;");
+        auto* v = new QLabel("--");
+        v->setTextFormat(Qt::PlainText);
+        grid->addWidget(k, row, colBase);
+        grid->addWidget(v, row, colBase + 1);
+        return v;
+    };
+
+    auto* aqCard = new QFrame();
+    aqCard->setObjectName("card");
+    auto* aqLayout = new QVBoxLayout(aqCard);
+    aqLayout->setContentsMargins(16, 14, 16, 14);
+    aqLayout->setSpacing(8);
+
+    auto* aqHeaderRow = new QHBoxLayout();
+    auto* aqTitle = new QLabel("Air Quality (Open-Meteo)");
+    aqTitle->setStyleSheet("font-size: 15px; font-weight: bold;");
+    auto* aqRefreshBtn = new QPushButton("Refresh Extras");
+    connect(aqRefreshBtn, &QPushButton::clicked, this, &MainWindow::refreshActiveExtras);
+    aqHeaderRow->addWidget(aqTitle);
+    aqHeaderRow->addStretch();
+    aqHeaderRow->addWidget(aqRefreshBtn);
+    aqLayout->addLayout(aqHeaderRow);
+
+    auto* aqGrid = new QGridLayout();
+    aqGrid->setHorizontalSpacing(20);
+    aqGrid->setVerticalSpacing(6);
+    m_aqUsAqiLabel = makeStatRow(aqGrid, 0, 0, "US AQI:");
+    m_aqEuAqiLabel = makeStatRow(aqGrid, 0, 2, "European AQI:");
+    m_aqPm25Label = makeStatRow(aqGrid, 1, 0, "PM2.5:");
+    m_aqPm10Label = makeStatRow(aqGrid, 1, 2, "PM10:");
+    m_aqOzoneLabel = makeStatRow(aqGrid, 2, 0, "Ozone (O₃):");
+    m_aqNo2Label = makeStatRow(aqGrid, 2, 2, "NO₂:");
+    m_aqSo2Label = makeStatRow(aqGrid, 3, 0, "SO₂:");
+    m_aqCoLabel = makeStatRow(aqGrid, 3, 2, "CO:");
+    m_aqUvLabel = makeStatRow(aqGrid, 4, 0, "UV Index:");
+    m_aqDustLabel = makeStatRow(aqGrid, 4, 2, "Dust:");
+    aqGrid->setColumnStretch(1, 1);
+    aqGrid->setColumnStretch(3, 1);
+    aqLayout->addLayout(aqGrid);
+
+    m_aqNoteLabel = new QLabel("Air quality data loads automatically for the active location.");
+    m_aqNoteLabel->setTextFormat(Qt::PlainText);
+    m_aqNoteLabel->setWordWrap(true);
+    m_aqNoteLabel->setStyleSheet("font-size: 11px;");
+    aqLayout->addWidget(m_aqNoteLabel);
+    layout->addWidget(aqCard);
+
+    auto* marineCard = new QFrame();
+    marineCard->setObjectName("card");
+    auto* marineLayout = new QVBoxLayout(marineCard);
+    marineLayout->setContentsMargins(16, 14, 16, 14);
+    marineLayout->setSpacing(8);
+
+    auto* marineTitle = new QLabel("Marine Conditions (Open-Meteo)");
+    marineTitle->setStyleSheet("font-size: 15px; font-weight: bold;");
+    marineLayout->addWidget(marineTitle);
+
+    auto* marineGrid = new QGridLayout();
+    marineGrid->setHorizontalSpacing(20);
+    marineGrid->setVerticalSpacing(6);
+    m_marineWaveHeightLabel = makeStatRow(marineGrid, 0, 0, "Wave Height:");
+    m_marineWavePeriodLabel = makeStatRow(marineGrid, 0, 2, "Wave Period:");
+    m_marineWaveDirLabel = makeStatRow(marineGrid, 1, 0, "Wave Direction:");
+    m_marineWindWaveLabel = makeStatRow(marineGrid, 1, 2, "Wind Wave Height:");
+    m_marineSwellHeightLabel = makeStatRow(marineGrid, 2, 0, "Swell Height:");
+    m_marineSwellPeriodLabel = makeStatRow(marineGrid, 2, 2, "Swell Period:");
+    m_marineSwellDirLabel = makeStatRow(marineGrid, 3, 0, "Swell Direction:");
+    m_marineSstLabel = makeStatRow(marineGrid, 3, 2, "Sea Surface Temp:");
+    marineGrid->setColumnStretch(1, 1);
+    marineGrid->setColumnStretch(3, 1);
+    marineLayout->addLayout(marineGrid);
+
+    m_marineNoteLabel = new QLabel("Marine data is available for coastal and offshore locations.");
+    m_marineNoteLabel->setTextFormat(Qt::PlainText);
+    m_marineNoteLabel->setWordWrap(true);
+    m_marineNoteLabel->setStyleSheet("font-size: 11px;");
+    marineLayout->addWidget(m_marineNoteLabel);
+    layout->addWidget(marineCard);
+
+    layout->addStretch();
+    scroll->setWidget(page);
+    m_tabExtras = m_tabs->addTab(scroll, "Extras");
+}
+
 void MainWindow::setupAllLocationsTab() {
     auto* page = new QWidget();
     auto* layout = new QVBoxLayout(page);
@@ -499,6 +640,16 @@ void MainWindow::setupRadarTab() {
     navRow->addWidget(centerBtn);
     navRow->addWidget(usViewBtn);
     navRow->addWidget(refreshMapBtn);
+    auto* mapRadLbl = new QLabel("Radar:");
+    mapRadLbl->setStyleSheet("font-weight: bold;");
+    m_mapRadarSourceCombo = new QComboBox();
+    m_mapRadarSourceCombo->addItem("Auto (Regional)", static_cast<int>(RadarSource::Auto));
+    m_mapRadarSourceCombo->addItem("US — IEM NEXRAD", static_cast<int>(RadarSource::IemNexrad));
+    m_mapRadarSourceCombo->addItem("Canada — ECCC GeoMet", static_cast<int>(RadarSource::EcccWms));
+    m_mapRadarSourceCombo->addItem("Germany — DWD Radar", static_cast<int>(RadarSource::DwdWms));
+    m_mapRadarSourceCombo->addItem("Global — RainViewer", static_cast<int>(RadarSource::RainViewer));
+    navRow->addWidget(mapRadLbl);
+    navRow->addWidget(m_mapRadarSourceCombo);
     navRow->addStretch();
     navRow->addWidget(m_radarLoopBtn);
     navRow->addWidget(m_radarFrameLabel);
@@ -527,6 +678,31 @@ void MainWindow::setupRadarTab() {
     layerRow->addStretch();
     mapLayout->addLayout(layerRow);
 
+    auto* layerRow2 = new QHBoxLayout();
+    auto* extraLbl = new QLabel("Overlays:");
+    extraLbl->setStyleSheet("font-weight: bold;");
+    m_chkIrClouds = new QCheckBox("IR Clouds (NASA GIBS)");
+    m_chkIrClouds->setChecked(false);
+    auto* ovLbl = new QLabel("Overlay:");
+    m_mapOverlayCombo = new QComboBox();
+    m_mapOverlayCombo->addItem("Off", static_cast<int>(MapOverlayKind::None));
+    m_mapOverlayCombo->addItem("Precipitation (NASA GIBS)", static_cast<int>(MapOverlayKind::GibsPrecip));
+    m_mapOverlayCombo->addItem("Snow Cover (NASA GIBS)", static_cast<int>(MapOverlayKind::GibsSnow));
+    m_mapOverlayCombo->addItem("Aurora Oval (NOAA SWPC)", static_cast<int>(MapOverlayKind::AuroraOval));
+    m_chkHazards = new QCheckBox("Hazards (EONET / USGS)");
+    m_chkHazards->setChecked(false);
+    m_chkAlertAreas = new QCheckBox("Alert Areas");
+    m_chkAlertAreas->setChecked(true);
+
+    layerRow2->addWidget(extraLbl);
+    layerRow2->addWidget(m_chkIrClouds);
+    layerRow2->addWidget(ovLbl);
+    layerRow2->addWidget(m_mapOverlayCombo);
+    layerRow2->addWidget(m_chkHazards);
+    layerRow2->addWidget(m_chkAlertAreas);
+    layerRow2->addStretch();
+    mapLayout->addLayout(layerRow2);
+
     m_trackerStatusLabel = new QLabel("Tracker layers will load when viewed...");
     m_trackerStatusLabel->setTextFormat(Qt::PlainText);
     m_trackerStatusLabel->setStyleSheet("font-size: 11px;");
@@ -545,7 +721,7 @@ void MainWindow::setupRadarTab() {
     connect(zoomOutBtn, &QPushButton::clicked, m_mapWidget, &WeatherMapWidget::zoomOut);
     connect(centerBtn, &QPushButton::clicked, this, [this]() {
         if (const Location* loc = activeLocation()) {
-            m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->isUS());
+            m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->countryCode);
             m_mapWidget->setCenter(loc->latitude, loc->longitude, 7);
         }
     });
@@ -559,6 +735,29 @@ void MainWindow::setupRadarTab() {
     connect(m_mapWidget, &WeatherMapWidget::featureClicked, this, &MainWindow::onMapFeatureClicked);
 
     connect(m_chkRadar, &QCheckBox::toggled, m_mapWidget, &WeatherMapWidget::setRadarVisible);
+    connect(m_mapRadarSourceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        auto src = static_cast<RadarSource>(m_mapRadarSourceCombo->currentData().toInt());
+        m_mapWidget->setRadarSource(src);
+        if (m_mapWidget->effectiveRadarSource() == RadarSource::RainViewer) {
+            m_trackerClient->fetchRainViewerMetadata();
+        }
+    });
+    connect(m_chkIrClouds, &QCheckBox::toggled, this, [this](bool on) {
+        m_mapWidget->setIrCloudsVisible(on);
+        if (on) requestMapLayerDataIfNeeded();
+    });
+    connect(m_mapOverlayCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        auto kind = static_cast<MapOverlayKind>(m_mapOverlayCombo->currentData().toInt());
+        m_mapWidget->setMapOverlay(kind);
+        if (kind != MapOverlayKind::None) requestMapLayerDataIfNeeded();
+    });
+    connect(m_chkHazards, &QCheckBox::toggled, this, [this](bool on) {
+        m_mapWidget->setTrackerVisible(TrackerLayer::Hazards, on);
+        if (on) requestMapLayerDataIfNeeded();
+    });
+    connect(m_chkAlertAreas, &QCheckBox::toggled, this, [this](bool on) {
+        m_mapWidget->setTrackerVisible(TrackerLayer::AlertAreas, on);
+    });
     connect(m_chkSat, &QCheckBox::toggled, m_mapWidget, &WeatherMapWidget::setSatelliteVisible);
     connect(m_chkHurricane, &QCheckBox::toggled, this, [this](bool on) {
         m_mapWidget->setTrackerVisible(TrackerLayer::Hurricane, on);
@@ -618,7 +817,7 @@ void MainWindow::setupRadarTab() {
     });
 
     root->addWidget(m_radarSubTabs, 1);
-    m_tabs->addTab(page, "Radar && Satellite");
+    m_tabRadar = m_tabs->addTab(page, "Radar && Satellite");
 }
 
 void MainWindow::setupAlertsTab() {
@@ -636,7 +835,112 @@ void MainWindow::setupAlertsTab() {
     m_alertsText->setReadOnly(true);
     layout->addWidget(m_alertsText, 1);
 
-    m_tabs->addTab(page, "Alerts");
+    m_tabAlerts = m_tabs->addTab(page, "Alerts");
+}
+
+void MainWindow::setupSpaceTab() {
+    auto* scroll = new QScrollArea();
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+
+    auto* page = new QWidget();
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(12);
+
+    auto* marsCard = new QFrame();
+    marsCard->setObjectName("card");
+    auto* marsLayout = new QVBoxLayout(marsCard);
+    marsLayout->setContentsMargins(16, 14, 16, 14);
+    marsLayout->setSpacing(8);
+
+    auto* marsHeader = new QHBoxLayout();
+    auto* marsTitle = new QLabel("Mars Weather — NASA InSight Lander (Elysium Planitia)");
+    marsTitle->setStyleSheet("font-size: 15px; font-weight: bold;");
+    auto* marsRefreshBtn = new QPushButton("Refresh Space Data");
+    connect(marsRefreshBtn, &QPushButton::clicked, this, &MainWindow::refreshSpaceData);
+    marsHeader->addWidget(marsTitle);
+    marsHeader->addStretch();
+    marsHeader->addWidget(marsRefreshBtn);
+    marsLayout->addLayout(marsHeader);
+
+    m_marsSummaryLabel = new QLabel("Select the Space tab or click Refresh Space Data to fetch NASA InSight measurements.");
+    m_marsSummaryLabel->setTextFormat(Qt::PlainText);
+    m_marsSummaryLabel->setWordWrap(true);
+    marsLayout->addWidget(m_marsSummaryLabel);
+
+    m_marsTable = new QTableWidget(0, 6);
+    m_marsTable->setHorizontalHeaderLabels({"Sol", "Season", "Avg Temp", "Min / Max Temp", "Pressure", "Wind"});
+    m_marsTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    m_marsTable->verticalHeader()->setVisible(false);
+    m_marsTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_marsTable->setAlternatingRowColors(true);
+    m_marsTable->setMaximumHeight(200);
+    marsLayout->addWidget(m_marsTable);
+
+    m_marsNoteLabel = new QLabel(
+        "Historical measurements from NASA's InSight lander (mission ended December 2022). "
+        "Source: NASA InSight Weather API (api.nasa.gov). Uses DEMO_KEY unless a personal key is set in Preferences.");
+    m_marsNoteLabel->setTextFormat(Qt::PlainText);
+    m_marsNoteLabel->setWordWrap(true);
+    m_marsNoteLabel->setStyleSheet("font-size: 11px;");
+    marsLayout->addWidget(m_marsNoteLabel);
+    layout->addWidget(marsCard);
+
+    auto* moonCard = new QFrame();
+    moonCard->setObjectName("card");
+    auto* moonLayout = new QVBoxLayout(moonCard);
+    moonLayout->setContentsMargins(16, 14, 16, 14);
+    moonLayout->setSpacing(8);
+
+    auto* moonTitle = new QLabel("The Moon");
+    moonTitle->setStyleSheet("font-size: 15px; font-weight: bold;");
+    moonLayout->addWidget(moonTitle);
+
+    auto* moonRow = new QHBoxLayout();
+    moonRow->setSpacing(16);
+    m_spaceMoonIconLabel = new QLabel();
+    m_spaceMoonIconLabel->setFixedSize(96, 96);
+    auto* moonTextCol = new QVBoxLayout();
+    m_spaceMoonSummaryLabel = new QLabel("--");
+    m_spaceMoonSummaryLabel->setTextFormat(Qt::PlainText);
+    m_spaceMoonSummaryLabel->setStyleSheet("font-size: 14px; font-weight: bold;");
+    m_spaceMoonDetailsLabel = new QLabel("--");
+    m_spaceMoonDetailsLabel->setTextFormat(Qt::PlainText);
+    m_spaceMoonDetailsLabel->setWordWrap(true);
+    moonTextCol->addWidget(m_spaceMoonSummaryLabel);
+    moonTextCol->addWidget(m_spaceMoonDetailsLabel);
+    moonTextCol->addStretch();
+    moonRow->addWidget(m_spaceMoonIconLabel);
+    moonRow->addLayout(moonTextCol, 1);
+    moonLayout->addLayout(moonRow);
+
+    auto* moonNote = new QLabel("The Moon has no atmosphere and no weather. Phase, illumination, and upcoming lunations are computed locally.");
+    moonNote->setTextFormat(Qt::PlainText);
+    moonNote->setWordWrap(true);
+    moonNote->setStyleSheet("font-size: 11px;");
+    moonLayout->addWidget(moonNote);
+    layout->addWidget(moonCard);
+
+    auto* swpcCard = new QFrame();
+    swpcCard->setObjectName("card");
+    auto* swpcLayout = new QVBoxLayout(swpcCard);
+    swpcLayout->setContentsMargins(16, 14, 16, 14);
+    swpcLayout->setSpacing(6);
+
+    auto* swpcTitle = new QLabel("Geomagnetic & Aurora Activity (NOAA SWPC)");
+    swpcTitle->setStyleSheet("font-size: 15px; font-weight: bold;");
+    swpcLayout->addWidget(swpcTitle);
+
+    m_spaceSwpcLabel = new QLabel("Planetary K-index will load when Space data refreshes.");
+    m_spaceSwpcLabel->setTextFormat(Qt::PlainText);
+    m_spaceSwpcLabel->setWordWrap(true);
+    swpcLayout->addWidget(m_spaceSwpcLabel);
+    layout->addWidget(swpcCard);
+
+    layout->addStretch();
+    scroll->setWidget(page);
+    m_tabSpace = m_tabs->addTab(scroll, "Space");
 }
 
 void MainWindow::setupLogTab() {
@@ -666,7 +970,7 @@ void MainWindow::setupLogTab() {
     m_logViewer->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     layout->addWidget(m_logViewer, 1);
 
-    m_tabs->addTab(page, "Daily Log");
+    m_tabLog = m_tabs->addTab(page, "Daily Log");
 }
 
 void MainWindow::setupTray() {
@@ -796,15 +1100,18 @@ void MainWindow::onLocationComboChanged(int index) {
     m_settings.activeLocationIndex = index;
     m_settingsMgr.save(m_settings);
     rebuildLocationSelectors();
+    m_gibsIrProbed = false;
+    m_hazardsFetched = false;
     rebuildRadarSources();
     updateActiveViews();
+    refreshActiveExtras();
     if (const Location* loc = activeLocation()) {
         if (m_mapWidget) {
-            m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->isUS());
+            m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->countryCode);
             m_mapWidget->setCenter(loc->latitude, loc->longitude, 6);
         }
     }
-    if (m_tabs->currentIndex() == 3 && m_radarSubTabs && m_radarSubTabs->currentIndex() == 1) {
+    if (m_tabs->currentIndex() == m_tabRadar && m_radarSubTabs && m_radarSubTabs->currentIndex() == 1) {
         onRefreshRadarClicked();
     }
 }
@@ -867,13 +1174,14 @@ void MainWindow::onRefreshActiveClicked() {
     if (!loc) return;
     m_statusUpdatedLabel->setText(QString("Refreshing %1...").arg(loc->displayName()));
     m_client->fetchWeather(*loc);
+    refreshActiveExtras();
     if (const Location* loc = activeLocation()) {
         if (m_mapWidget) {
-            m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->isUS());
+            m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->countryCode);
             m_mapWidget->setCenter(loc->latitude, loc->longitude, 6);
         }
     }
-    if (m_tabs->currentIndex() == 3 && m_radarSubTabs && m_radarSubTabs->currentIndex() == 1) {
+    if (m_tabs->currentIndex() == m_tabRadar && m_radarSubTabs && m_radarSubTabs->currentIndex() == 1) {
         onRefreshRadarClicked();
     }
 }
@@ -940,6 +1248,12 @@ void MainWindow::onRefreshMapTrackersClicked() {
     m_trackerClient->fetchSevereTornadoTracker();
     m_trackerClient->fetchIceWinterTracker();
     m_trackerClient->fetchRainViewerMetadata();
+    m_gibsIrProbed = false;
+    m_gibsPrecipProbed = false;
+    m_gibsSnowProbed = false;
+    m_auroraFetched = false;
+    m_hazardsFetched = false;
+    requestMapLayerDataIfNeeded();
 }
 
 void MainWindow::onMapFeatureClicked(const MapOverlayFeature& feature) {
@@ -955,20 +1269,36 @@ void MainWindow::onMapFeatureClicked(const MapOverlayFeature& feature) {
 }
 
 void MainWindow::onTabChanged(int index) {
-    if (index == 3 && !m_mapLoadedOnce) {
-        m_mapLoadedOnce = true;
-        if (const Location* loc = activeLocation()) {
-            m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->isUS());
-            m_mapWidget->setCenter(loc->latitude, loc->longitude, 5);
+    if (index == m_tabExtras) {
+        const QString id = activeLocationId();
+        if (!id.isEmpty() && !m_airQuality.contains(id) && !m_marine.contains(id)) {
+            refreshActiveExtras();
         }
-        onRefreshMapTrackersClicked();
-    } else if (index == 5) {
+        updateExtrasView();
+    } else if (index == m_tabRadar) {
+        if (!m_mapLoadedOnce) {
+            m_mapLoadedOnce = true;
+            if (const Location* loc = activeLocation()) {
+                m_mapWidget->setLocationMarker(loc->latitude, loc->longitude, loc->displayName(), loc->countryCode);
+                m_mapWidget->setCenter(loc->latitude, loc->longitude, 5);
+            }
+            onRefreshMapTrackersClicked();
+        } else {
+            requestMapLayerDataIfNeeded();
+        }
+    } else if (index == m_tabSpace) {
+        if (!m_spaceLoadedOnce) {
+            m_spaceLoadedOnce = true;
+            refreshSpaceData();
+        }
+        updateSpaceView();
+    } else if (index == m_tabLog) {
         onReloadLogClicked();
     }
 }
 
 void MainWindow::onRadarSourceChanged(int) {
-    if (m_tabs->currentIndex() == 3 || m_radarLoadedOnce) {
+    if (m_tabs->currentIndex() == m_tabRadar || m_radarLoadedOnce) {
         onRefreshRadarClicked();
     }
 }
@@ -1025,7 +1355,7 @@ void MainWindow::onWeatherReady(const WeatherSnapshot& incoming) {
 
     if (merged.hasData() && m_settings.dailyLoggingEnabled && merged.location.id == activeLocationId()) {
         m_logger.appendObservation(merged, m_settings.units);
-        if (m_tabs->currentIndex() == 5) {
+        if (m_tabs->currentIndex() == m_tabLog) {
             onReloadLogClicked();
         }
     }
@@ -1182,15 +1512,18 @@ void MainWindow::updateActiveViews() {
                   .arg(firstEvent);
         m_alertBannerBtn->setText(bannerText);
         m_alertBannerBtn->setVisible(true);
-        m_tabs->setTabText(4, QString("Alerts (%1)").arg(snap.alerts.size()));
+        m_tabs->setTabText(m_tabAlerts, QString("Alerts (%1)").arg(snap.alerts.size()));
     } else {
         m_alertBannerBtn->setVisible(false);
-        m_tabs->setTabText(4, "Alerts");
+        m_tabs->setTabText(m_tabAlerts, "Alerts");
     }
 
     updateOverviewView(snap);
     updateForecastView(snap);
+    updateExtrasView();
     updateAlertsView(snap);
+    updateAlertAreasOnMap(snap);
+    updateSpaceView();
     updateTrayForActive();
 
     updateSnarkyCommentary();
@@ -1343,22 +1676,31 @@ void MainWindow::updateAllLocationsTable() {
 }
 
 void MainWindow::updateAlertsView(const WeatherSnapshot& snap) {
-    if (!snap.location.isUS()) {
+    const AlertProviderId prov = alertProviderForCountry(snap.location.countryCode, snap.location.country);
+    const QString provLabel = alertProviderLabel(prov);
+
+    if (prov == AlertProviderId::None) {
         m_alertsHeaderLabel->setText(
-            QString("Alerts for %1 (NWS warnings cover US locations)").arg(snap.location.displayName()));
-        m_alertsText->setHtml("<p>NOAA National Weather Service alerts are available for United States locations.</p>");
+            QString("Alerts for %1 — %2").arg(snap.location.displayName(), provLabel));
+        m_alertsText->setHtml(
+            "<p>Regional weather alerts are currently supported for the United States (NOAA/NWS), "
+            "Canada (Environment and Climate Change Canada), and Germany (Deutscher Wetterdienst).</p>");
         return;
     }
 
     if (snap.alerts.isEmpty()) {
         m_alertsHeaderLabel->setText(
-            QString("No Active Weather Alerts for %1").arg(snap.location.displayName()));
-        m_alertsText->setHtml("<p>There are currently no active watches, warnings, or advisories issued by the National Weather Service for this location.</p>");
+            QString("No Active Weather Alerts for %1 — %2").arg(snap.location.displayName(), provLabel));
+        m_alertsText->setHtml(
+            QString("<p>There are currently no active watches, warnings, or advisories reported by <b>%1</b> for this location.</p>")
+                .arg(provLabel.toHtmlEscaped()));
         return;
     }
 
     m_alertsHeaderLabel->setText(
-        QString("%1 Active Weather Alert(s) for %2").arg(snap.alerts.size()).arg(snap.location.displayName()));
+        QString("%1 Active Weather Alert(s) for %2 — %3")
+            .arg(snap.alerts.size())
+            .arg(snap.location.displayName(), provLabel));
 
     QString html;
     for (const auto& a : snap.alerts) {
@@ -1459,6 +1801,283 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::resizeEvent(QResizeEvent* event) {
     QMainWindow::resizeEvent(event);
     updateRadarPixmapDisplay();
+}
+
+
+void MainWindow::refreshActiveExtras() {
+    const Location* loc = activeLocation();
+    if (!loc || !loc->isValid()) return;
+    m_client->fetchAirQuality(*loc);
+    m_client->fetchMarine(*loc);
+}
+
+void MainWindow::refreshSpaceData() {
+    m_marsError.clear();
+    m_spaceWeatherError.clear();
+    if (m_marsSummaryLabel) {
+        m_marsSummaryLabel->setText("Loading NASA InSight Mars weather...");
+    }
+    if (m_spaceSwpcLabel) {
+        m_spaceSwpcLabel->setText("Loading NOAA SWPC planetary K-index...");
+    }
+    m_client->fetchMarsWeather(m_settings.nasaApiKey);
+    m_client->fetchSpaceWeather();
+}
+
+void MainWindow::requestMapLayerDataIfNeeded() {
+    const Location* loc = activeLocation();
+    if (m_chkIrClouds && m_chkIrClouds->isChecked() && !m_gibsIrProbed && loc) {
+        m_gibsIrProbed = true;
+        QString satName;
+        QString layer = gibsSatelliteLayerForLongitude(loc->longitude, &satName);
+        if (layer.isEmpty()) {
+            if (m_trackerStatusLabel) {
+                m_trackerStatusLabel->setText("IR Clouds: no geostationary NASA GIBS satellite coverage for this longitude.");
+            }
+        } else {
+            m_trackerClient->probeGibsLayerTime("ir_clouds", layer, 10, 6, false);
+        }
+    }
+    if (m_mapOverlayCombo) {
+        auto kind = static_cast<MapOverlayKind>(m_mapOverlayCombo->currentData().toInt());
+        if (kind == MapOverlayKind::GibsPrecip && !m_gibsPrecipProbed) {
+            m_gibsPrecipProbed = true;
+            m_trackerClient->probeGibsLayerTime("gibs_precip", "IMERG_Precipitation_Rate_30min", 30, 23, false);
+        } else if (kind == MapOverlayKind::GibsSnow && !m_gibsSnowProbed) {
+            m_gibsSnowProbed = true;
+            m_trackerClient->probeGibsLayerTime("gibs_snow", "MODIS_Terra_NDSI_Snow_Cover", 1440, 20, true);
+        } else if (kind == MapOverlayKind::AuroraOval && !m_auroraFetched) {
+            m_auroraFetched = true;
+            m_trackerClient->fetchAuroraForecast();
+        }
+    }
+    if (m_chkHazards && m_chkHazards->isChecked() && !m_hazardsFetched && loc) {
+        m_hazardsFetched = true;
+        m_trackerClient->fetchHazards(loc->latitude, loc->longitude);
+    }
+}
+
+void MainWindow::onAirQualityReady(const QString& locationId, const AirQualityData& data, const QString& error) {
+    if (error.isEmpty() && data.valid) {
+        m_airQuality.insert(locationId, data);
+        m_airQualityError.remove(locationId);
+    } else {
+        m_airQualityError.insert(locationId, error);
+    }
+    if (locationId == activeLocationId()) {
+        updateExtrasView();
+    }
+}
+
+void MainWindow::onMarineReady(const QString& locationId, const MarineData& data, const QString& error) {
+    if (error.isEmpty() && data.valid) {
+        m_marine.insert(locationId, data);
+        m_marineError.remove(locationId);
+    } else {
+        m_marineError.insert(locationId, error);
+    }
+    if (locationId == activeLocationId()) {
+        updateExtrasView();
+    }
+}
+
+void MainWindow::onMarsWeatherReady(const MarsWeatherData& data, const QString& error) {
+    if (error.isEmpty() && data.valid) {
+        m_marsData = data;
+        m_marsError.clear();
+    } else {
+        m_marsError = error;
+    }
+    updateSpaceView();
+}
+
+void MainWindow::onSpaceWeatherReady(const SpaceWeatherSummary& data, const QString& error) {
+    if (error.isEmpty() && data.valid) {
+        m_spaceWeather = data;
+        m_spaceWeatherError.clear();
+    } else {
+        m_spaceWeatherError = error;
+    }
+    updateSpaceView();
+}
+
+void MainWindow::updateExtrasView() {
+    if (!m_aqUsAqiLabel || !m_marineWaveHeightLabel) return;
+    const QString id = activeLocationId();
+
+    if (m_airQualityError.contains(id) && !m_airQuality.contains(id)) {
+        m_aqUsAqiLabel->setText("--");
+        m_aqEuAqiLabel->setText("--");
+        m_aqPm25Label->setText("--");
+        m_aqPm10Label->setText("--");
+        m_aqOzoneLabel->setText("--");
+        m_aqNo2Label->setText("--");
+        m_aqSo2Label->setText("--");
+        m_aqCoLabel->setText("--");
+        m_aqUvLabel->setText("--");
+        m_aqDustLabel->setText("--");
+        m_aqNoteLabel->setText(m_airQualityError.value(id));
+    } else if (m_airQuality.contains(id)) {
+        const auto& aq = m_airQuality[id];
+        m_aqUsAqiLabel->setText(aq.hasUsAqi ? QString("%1 (%2)").arg(qRound(aq.usAqi)).arg(usAqiCategory(aq.usAqi)) : "--");
+        m_aqEuAqiLabel->setText(aq.hasEuropeanAqi ? QString("%1 (%2)").arg(qRound(aq.europeanAqi)).arg(europeanAqiCategory(aq.europeanAqi)) : "--");
+        m_aqPm25Label->setText(aq.hasPm25 ? QString("%1 µg/m³").arg(aq.pm25, 0, 'f', 1) : "--");
+        m_aqPm10Label->setText(aq.hasPm10 ? QString("%1 µg/m³").arg(aq.pm10, 0, 'f', 1) : "--");
+        m_aqOzoneLabel->setText(aq.hasOzone ? QString("%1 µg/m³").arg(aq.ozone, 0, 'f', 1) : "--");
+        m_aqNo2Label->setText(aq.hasNo2 ? QString("%1 µg/m³").arg(aq.no2, 0, 'f', 1) : "--");
+        m_aqSo2Label->setText(aq.hasSo2 ? QString("%1 µg/m³").arg(aq.so2, 0, 'f', 1) : "--");
+        m_aqCoLabel->setText(aq.hasCo ? QString("%1 µg/m³").arg(aq.co, 0, 'f', 0) : "--");
+        m_aqUvLabel->setText(aq.hasUvIndex ? QString::number(aq.uvIndex, 'f', 1) : "--");
+        m_aqDustLabel->setText(aq.hasDust ? QString("%1 µg/m³").arg(aq.dust, 0, 'f', 1) : "--");
+        m_aqNoteLabel->setText("Source: Open-Meteo Air Quality API (air-quality-api.open-meteo.com).");
+    }
+
+    if (m_marineError.contains(id) && !m_marine.contains(id)) {
+        m_marineWaveHeightLabel->setText("--");
+        m_marineWavePeriodLabel->setText("--");
+        m_marineWaveDirLabel->setText("--");
+        m_marineWindWaveLabel->setText("--");
+        m_marineSwellHeightLabel->setText("--");
+        m_marineSwellPeriodLabel->setText("--");
+        m_marineSwellDirLabel->setText("--");
+        m_marineSstLabel->setText("--");
+        m_marineNoteLabel->setText(m_marineError.value(id));
+    } else if (m_marine.contains(id)) {
+        const auto& md = m_marine[id];
+        if (!md.hasData) {
+            m_marineWaveHeightLabel->setText("--");
+            m_marineWavePeriodLabel->setText("--");
+            m_marineWaveDirLabel->setText("--");
+            m_marineWindWaveLabel->setText("--");
+            m_marineSwellHeightLabel->setText("--");
+            m_marineSwellPeriodLabel->setText("--");
+            m_marineSwellDirLabel->setText("--");
+            m_marineSstLabel->setText("--");
+            m_marineNoteLabel->setText("No marine data for this location (inland).");
+        } else {
+            m_marineWaveHeightLabel->setText(md.hasWaveHeight ? formatWaveHeight(md.waveHeightM, m_settings.units) : "--");
+            m_marineWavePeriodLabel->setText(md.hasWavePeriod ? QString("%1 s").arg(md.wavePeriodS, 0, 'f', 1) : "--");
+            m_marineWaveDirLabel->setText(md.hasWaveDirection ? QString("%1 (%2°)").arg(compassDirection(md.waveDirectionDeg)).arg(md.waveDirectionDeg) : "--");
+            m_marineWindWaveLabel->setText(md.hasWindWaveHeight ? formatWaveHeight(md.windWaveHeightM, m_settings.units) : "--");
+            m_marineSwellHeightLabel->setText(md.hasSwellHeight ? formatWaveHeight(md.swellHeightM, m_settings.units) : "--");
+            m_marineSwellPeriodLabel->setText(md.hasSwellPeriod ? QString("%1 s").arg(md.swellPeriodS, 0, 'f', 1) : "--");
+            m_marineSwellDirLabel->setText(md.hasSwellDirection ? QString("%1 (%2°)").arg(compassDirection(md.swellDirectionDeg)).arg(md.swellDirectionDeg) : "--");
+            m_marineSstLabel->setText(md.hasSeaSurfaceTemp ? formatTemp(md.seaSurfaceTempC, m_settings.units, 1) : "--");
+            m_marineNoteLabel->setText("Source: Open-Meteo Marine API (marine-api.open-meteo.com).");
+        }
+    }
+}
+
+void MainWindow::updateAlertAreasOnMap(const WeatherSnapshot& snap) {
+    if (!m_mapWidget) return;
+    QVector<MapOverlayFeature> feats;
+    for (const auto& a : snap.alerts) {
+        if (a.polygonRings.isEmpty()) continue;
+        MapOverlayFeature f;
+        f.layer = TrackerLayer::AlertAreas;
+        f.id = a.id;
+        f.title = a.event;
+        f.category = a.severity.isEmpty() ? "Weather Alert" : a.severity + " Alert";
+        f.details = a.headline.isEmpty() ? a.areaDesc : a.headline;
+        f.source = a.source.isEmpty() ? "Weather Alert" : a.source;
+        if (a.severity.compare("Extreme", Qt::CaseInsensitive) == 0) {
+            f.fillColor = QColor(200, 30, 30, 75);
+            f.strokeColor = QColor(185, 20, 20, 230);
+        } else if (a.severity.compare("Severe", Qt::CaseInsensitive) == 0) {
+            f.fillColor = QColor(225, 95, 20, 75);
+            f.strokeColor = QColor(200, 75, 10, 230);
+        } else {
+            f.fillColor = QColor(235, 175, 25, 70);
+            f.strokeColor = QColor(190, 130, 10, 225);
+        }
+        for (const auto& ring : a.polygonRings) {
+            MapPolygon poly;
+            poly.outer = ring;
+            f.polygons.append(poly);
+        }
+        feats.append(f);
+    }
+    m_mapWidget->setTrackerFeatures(TrackerLayer::AlertAreas, feats);
+}
+
+void MainWindow::updateSpaceView() {
+    if (!m_spaceMoonSummaryLabel || !m_marsSummaryLabel) return;
+
+    const QDateTime nowUtc = QDateTime::currentDateTimeUtc();
+    const MoonInfo moon = calculateMoonInfo(nowUtc);
+    const QString waxWane = (moon.phaseFraction < 0.03 || moon.phaseFraction > 0.97)
+                                ? "New"
+                                : (moon.phaseFraction < 0.47
+                                       ? "Waxing"
+                                       : (moon.phaseFraction <= 0.53 ? "Full" : "Waning"));
+    const QDate todayLocal = QDate::currentDate();
+    const QDate nextFullDate = todayLocal.addDays(moon.daysToFullMoon);
+    const QDate nextNewDate = todayLocal.addDays(moon.daysToNewMoon);
+
+    m_spaceMoonIconLabel->setPixmap(renderMoonPixmap(moon.phaseFraction, 96));
+    m_spaceMoonSummaryLabel->setText(
+        QString("%1 — %2% illuminated (%3)")
+            .arg(moon.phaseName)
+            .arg(moon.illuminationPercent, 0, 'f', 1)
+            .arg(waxWane));
+    m_spaceMoonDetailsLabel->setText(
+        QString("Lunar age: %1 days\nNext Full Moon: %2 (in %3 day(s))\nNext New Moon: %4 (in %5 day(s))")
+            .arg(moon.ageDays, 0, 'f', 1)
+            .arg(nextFullDate.toString("ddd, MMM d, yyyy"))
+            .arg(moon.daysToFullMoon)
+            .arg(nextNewDate.toString("ddd, MMM d, yyyy"))
+            .arg(moon.daysToNewMoon));
+
+    if (!m_marsError.isEmpty()) {
+        m_marsSummaryLabel->setText(m_marsError);
+        m_marsTable->setRowCount(0);
+    } else if (m_marsData.valid) {
+        if (m_marsData.sols.isEmpty()) {
+            m_marsSummaryLabel->setText(
+                "NASA InSight returned no active sols (historical mission archive — InSight ended December 2022).");
+            m_marsTable->setRowCount(0);
+        } else {
+            const auto& latest = m_marsData.sols.first();
+            QStringList bits;
+            bits << QString("Latest Sol %1").arg(latest.sol);
+            if (!latest.season.isEmpty()) bits << QString("Season: %1").arg(latest.season);
+            if (latest.hasTemp) bits << QString("Avg Temp: %1").arg(formatTemp(latest.tempAvgC, m_settings.units, 1));
+            if (latest.hasPressure) bits << QString("Pressure: %1 Pa").arg(latest.pressureAvgPa, 0, 'f', 0);
+            if (latest.hasWind) {
+                QString w = formatWindSpeed(latest.windAvgMs * 3.6, m_settings.units);
+                if (!latest.windDirection.isEmpty()) w += " " + latest.windDirection;
+                bits << QString("Wind: %1").arg(w);
+            }
+            m_marsSummaryLabel->setText(bits.join("  •  "));
+
+            m_marsTable->setRowCount(m_marsData.sols.size());
+            for (int i = 0; i < m_marsData.sols.size(); ++i) {
+                const auto& s = m_marsData.sols[i];
+                m_marsTable->setItem(i, 0, new QTableWidgetItem("Sol " + s.sol));
+                m_marsTable->setItem(i, 1, new QTableWidgetItem(s.season.isEmpty() ? "--" : s.season));
+                m_marsTable->setItem(i, 2, new QTableWidgetItem(s.hasTemp ? formatTemp(s.tempAvgC, m_settings.units, 1) : "--"));
+                m_marsTable->setItem(i, 3, new QTableWidgetItem(
+                    s.hasTemp ? QString("%1 / %2").arg(formatTemp(s.tempMinC, m_settings.units, 0),
+                                                       formatTemp(s.tempMaxC, m_settings.units, 0))
+                              : "--"));
+                m_marsTable->setItem(i, 4, new QTableWidgetItem(
+                    s.hasPressure ? QString("%1 Pa").arg(s.pressureAvgPa, 0, 'f', 0) : "--"));
+                QString w = s.hasWind ? formatWindSpeed(s.windAvgMs * 3.6, m_settings.units) : "--";
+                if (s.hasWind && !s.windDirection.isEmpty()) w += " " + s.windDirection;
+                m_marsTable->setItem(i, 5, new QTableWidgetItem(w));
+            }
+        }
+    }
+
+    if (!m_spaceWeatherError.isEmpty()) {
+        m_spaceSwpcLabel->setText(m_spaceWeatherError);
+    } else if (m_spaceWeather.valid) {
+        m_spaceSwpcLabel->setText(
+            QString("Planetary K-index: Kp %1  •  Geomagnetic Status: %2  •  Observed: %3 UTC\n"
+                    "Tip: Enable \"Aurora Oval (NOAA SWPC)\" in the Radar & Satellite map overlay selector to view the current auroral oval.")
+                .arg(m_spaceWeather.kpIndex, 0, 'f', 1)
+                .arg(m_spaceWeather.geomagneticScale, m_spaceWeather.observedUtc));
+    }
 }
 
 } // namespace fw

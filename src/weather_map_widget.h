@@ -1,6 +1,7 @@
 #pragma once
 
 #include "map_types.h"
+#include "weather_types.h"
 #include "tracker_client.h"
 
 #include <QCache>
@@ -20,13 +21,21 @@ public:
 
     void setCenter(double lat, double lon, int zoom = -1);
     void setLocationMarker(double lat, double lon, const QString& label, bool isUS);
+    void setLocationMarker(double lat, double lon, const QString& label, const QString& countryCode);
     void zoomIn();
     void zoomOut();
     int zoomLevel() const { return m_zoom; }
 
     void setRadarVisible(bool visible);
+    void setRadarSource(RadarSource source);
+    RadarSource effectiveRadarSource() const;
     void setRadarLoopPlaying(bool playing);
     void setSatelliteVisible(bool visible);
+    void setIrCloudsVisible(bool visible);
+    void setIrCloudsConfig(const QString& layerName, const QString& satLabel, const QString& timeStr);
+    void setMapOverlay(MapOverlayKind kind);
+    void setGibsOverlayConfig(MapOverlayKind kind, const QString& layerName, const QString& timeStr);
+    void setAuroraForecast(const AuroraForecast& forecast);
     void setTrackerVisible(TrackerLayer layer, bool visible);
 
     void setTrackerFeatures(TrackerLayer layer, const QVector<MapOverlayFeature>& features);
@@ -56,6 +65,7 @@ private:
     void drawTileLayer(QPainter& p, const QString& layerId, int tileZoom, double opacity, bool diskCache,
                        const std::function<QUrl(int z, int x, int y)>& urlBuilder);
     void drawTrackerLayer(QPainter& p, TrackerLayer layer);
+    void drawAuroraOverlay(QPainter& p);
     void drawLocationMarker(QPainter& p);
     void drawAttributionHud(QPainter& p);
     void advanceRadarFrame();
@@ -73,13 +83,29 @@ private:
     double m_markerLat = 41.85;
     double m_markerLon = -87.65;
     QString m_markerLabel;
+    QString m_markerCountryCode = "US";
     bool m_markerIsUS = true;
 
     bool m_radarVisible = true;
+    RadarSource m_radarSource = RadarSource::Auto;
     bool m_satelliteVisible = false;
+    bool m_irCloudsVisible = false;
+    QString m_irCloudsLayer;
+    QString m_irCloudsSatLabel;
+    QString m_irCloudsTime;
+
+    MapOverlayKind m_mapOverlay = MapOverlayKind::None;
+    QString m_gibsPrecipLayer = "IMERG_Precipitation_Rate_30min";
+    QString m_gibsPrecipTime;
+    QString m_gibsSnowLayer = "MODIS_Terra_NDSI_Snow_Cover";
+    QString m_gibsSnowTime;
+    AuroraForecast m_auroraForecast;
+
     bool m_hurricaneVisible = true;
     bool m_severeVisible = true;
     bool m_winterVisible = true;
+    bool m_alertAreasVisible = true;
+    bool m_hazardsVisible = false;
 
     RainViewerInfo m_rainViewer;
     QStringList m_iemFrames;
@@ -89,6 +115,8 @@ private:
     QVector<MapOverlayFeature> m_hurricaneFeatures;
     QVector<MapOverlayFeature> m_severeFeatures;
     QVector<MapOverlayFeature> m_winterFeatures;
+    QVector<MapOverlayFeature> m_alertAreaFeatures;
+    QVector<MapOverlayFeature> m_hazardFeatures;
 
     bool m_dragging = false;
     bool m_dragMoved = false;

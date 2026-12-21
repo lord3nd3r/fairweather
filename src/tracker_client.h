@@ -23,6 +23,10 @@ public:
     void fetchSevereTornadoTracker();
     void fetchIceWinterTracker();
     void fetchRainViewerMetadata();
+    void fetchAuroraForecast();
+    void fetchHazards(double lat, double lon);
+    void probeGibsLayerTime(const QString& layerId, const QString& layerName,
+                            int slotMinutes, int maxSlotsBack, bool dateOnly);
 
     // Pure JSON parsers (unit-testable)
     static QVector<HurricaneStorm> parseNhcCurrentStorms(const QByteArray& jsonData);
@@ -31,6 +35,10 @@ public:
     static QVector<MapOverlayFeature> parseWpcWinterGeoJson(const QByteArray& jsonData, const QString& hazardKind);
     static QVector<MapOverlayFeature> parseNhcOutlookGeoJson(const QByteArray& jsonData);
     static RainViewerInfo parseRainViewerJson(const QByteArray& jsonData);
+    static AuroraForecast parseSwpcAuroraJson(const QByteArray& jsonData);
+    static QVector<HazardEvent> parseEonetJson(const QByteArray& jsonData);
+    static QVector<HazardEvent> parseUsgsQuakesJson(const QByteArray& jsonData);
+    static QVector<MapOverlayFeature> hazardsToMapFeatures(const QVector<HazardEvent>& events);
 
 signals:
     void hurricaneDataReady(const QVector<fw::HurricaneStorm>& storms,
@@ -41,6 +49,12 @@ signals:
     void iceWinterDataReady(const QVector<fw::MapOverlayFeature>& features,
                             const QString& statusText);
     void rainViewerReady(const fw::RainViewerInfo& info);
+    void auroraForecastReady(const fw::AuroraForecast& forecast, const QString& error);
+    void hazardsReady(const QVector<fw::HazardEvent>& events,
+                      const QVector<fw::MapOverlayFeature>& features,
+                      const QString& statusText);
+    void gibsLayerTimeReady(const QString& layerId, const QString& layerName,
+                            const QString& timeStr, const QString& error);
 
 private:
     QNetworkRequest makeRequest(const QUrl& url) const;

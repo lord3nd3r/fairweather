@@ -25,14 +25,17 @@ Fairweather (v1.0.1) is a native cross-platform desktop weather application buil
 - **Interactive Zoomable Weather Map & Storm Trackers**:
   - Mouse-wheel zoom, click-and-drag pan, double-click zoom, and `+` / `−` / Center / US Overview controls.
   - **Base Map**: OpenStreetMap tiles with local disk cache and attribution.
-  - **Live & Animated Radar**: Iowa Environmental Mesonet (IEM) NEXRAD Web Mercator tiles (`nexrad-n0q-900913`) with a 7-frame animated loop (past 50 minutes to live), plus RainViewer radar tiles for locations outside the US.
-  - **Satellite Overlay**: Toggleable IEM GOES-East Visible 1km Web Mercator tiles on the map, plus GOES-19 5000×3000 GeoColor High-Res in the Static & Loop Imagery sub-tab.
+  - **Live & Animated Regional Radar**: Automatic regional radar selection plus a manual Radar source switcher supporting US IEM NEXRAD (`nexrad-n0q-900913`, 7-frame animated loop), Canada ECCC GeoMet WMS (`RADAR_1KM_RRAI`), Germany DWD Radar WMS (`dwd:Niederschlagsradar`), and global RainViewer fallback.
+  - **Satellite & Global Overlays**: Toggleable IEM GOES-East Visible 1km tiles, NASA GIBS geostationary Infrared Clouds (GOES-East / GOES-West / Himawari), NASA GIBS Precipitation Rate (IMERG), NASA GIBS Snow Cover (MODIS), and NOAA SWPC Aurora Oval (OVATION Prime).
+  - **Natural Hazards & Alert Areas**: Clickable NASA EONET open natural events (wildfires, volcanoes, severe storms) and USGS Earthquake markers, plus toggleable regional alert polygons.
   - **Hurricane & Tropical Tracker (NHC)**: Active storms (`CurrentStorms.json`), forecast tracks, cones of uncertainty, watches/warnings, and 7-day tropical weather outlooks.
   - **Tornado & Severe Storm Tracker (SPC/NWS)**: Storm Prediction Center Day 1 Categorical & Tornado Probability outlooks plus active NWS Tornado, Severe Thunderstorm, Flash Flood, and Extreme Wind polygons.
   - **Ice Storm & Winter Weather Tracker (WPC/NWS)**: Weather Prediction Center Day 1 snow (≥4 in) and ice (>0.25 in) accumulation probabilities plus active NWS Ice Storm, Winter Storm, Blizzard, Freezing Rain, and Winter Weather polygons.
   - **Click-to-Inspect**: Click any warning polygon, outlook area, or storm marker on the map to view details.
 - **System Tray Integration**: Dynamically rendered tray icon with condition art and live temperature badge, rich tooltip, quick location switcher, and close-to-tray support.
-- **US Weather Warnings & Advisories**: Active NWS alerts (`api.weather.gov`) with alert banner, details tab, and desktop notifications.
+- **Regional Weather Warnings & Advisories (US, Canada, Germany)**: Active alerts from NOAA/NWS (`api.weather.gov`), Environment and Climate Change Canada (`api.weather.gc.ca`), and Deutscher Wetterdienst (`maps.dwd.de`) with alert banner, details tab, map polygons, and desktop notifications.
+- **Extras Tab (Air Quality & Marine)**: Live US & European AQI, PM2.5, PM10, Ozone, NO₂, SO₂, CO, UV index, and dust via Open-Meteo Air Quality, plus wave height/period/direction, swell, and sea surface temperature via Open-Meteo Marine (gracefully noting inland locations).
+- **Space Tab (Mars Weather, The Moon, & Space Weather)**: Historical Mars weather from NASA's InSight lander (`api.nasa.gov`, with optional personal NASA API key in Preferences), an expanded lunar card (phase, illumination, age, waxing/waning, and next New/Full Moon dates), and current NOAA SWPC Planetary K-index geomagnetic status.
 - **Sun & Moon Astronomy**: Sunrise, sunset, daylight length, and calculated moon phase with rendered lunar disc.
 - **Daily Weather Logs**: Automatically saves observations to daily CSV files.
 - **Optional "Abuse Me" Commentary Mode**: Off by default in Preferences; when enabled, adds a weather-aware snarky commentary card on the Overview tab with a button to cycle quips.
@@ -44,8 +47,12 @@ Fairweather (v1.0.1) is a native cross-platform desktop weather application buil
 - **OpenStreetMap** (`tile.openstreetmap.org`): Base map tiles (© OpenStreetMap contributors).
 - **Iowa Environmental Mesonet (IEM)** (`mesonet.agron.iastate.edu`): NEXRAD US radar tiles (current + historical loop frames) and GOES-East visible tiles.
 - **RainViewer** (`api.rainviewer.com`, `tilecache.rainviewer.com`): International radar tiles outside the US.
-- **Open-Meteo** (`api.open-meteo.com`, `geocoding-api.open-meteo.com`): Current conditions, forecasts, sunrise/sunset, and geocoding.
-- **NOAA / NWS / NHC / SPC / WPC / NESDIS**: Severe weather alerts, hurricane tracks/cones/outlooks, SPC outlooks, WPC winter snow/ice probabilities, local Doppler radar, and GOES-19/18 satellite imagery.
+- **Open-Meteo** (`api.open-meteo.com`, `geocoding-api.open-meteo.com`, `air-quality-api.open-meteo.com`, `marine-api.open-meteo.com`): Current conditions, forecasts, geocoding, air quality, and marine conditions.
+- **NOAA / NWS / NHC / SPC / WPC / NESDIS / SWPC** (`api.weather.gov`, `services.swpc.noaa.gov`, etc.): US severe weather alerts, hurricane tracks/cones/outlooks, SPC outlooks, WPC winter probabilities, GOES-19/18 satellite imagery, Planetary K-index, and OVATION Aurora Oval.
+- **Environment and Climate Change Canada (ECCC)** (`api.weather.gc.ca`, `geo.weather.gc.ca`): Canadian weather alerts and GeoMet WMS precipitation radar.
+- **Deutscher Wetterdienst (DWD)** (`maps.dwd.de`): German weather warnings (WFS) and precipitation radar (WMS).
+- **NASA** (`gibs.earthdata.nasa.gov`, `eonet.gsfc.nasa.gov`, `api.nasa.gov`): GIBS IR cloud/precipitation/snow map tiles, EONET natural hazard events, and InSight Mars Weather archive.
+- **USGS** (`earthquake.usgs.gov`): Recent earthquake GeoJSON feed for the map Hazards layer.
 - **Zippopotam.us** (`api.zippopotam.us`): Fallback US 5-digit ZIP code lookup.
 
 ## Building from Source

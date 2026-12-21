@@ -7,6 +7,9 @@
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QUrl>
+#include <QUrlQuery>
+#include <algorithm>
+#include <memory>
 
 namespace fw {
 
@@ -619,6 +622,359 @@ RainViewerInfo TrackerClient::parseRainViewerJson(const QByteArray& jsonData) {
         info.valid = true;
     }
     return info;
+}
+
+
+void TrackerClient::fetchAuroraForecast() {
+    QUrl url("https://services.swpc.noaa.gov/json/ovation_aurora_latest.json");
+    QNetworkReply* reply = m_nam->get(makeRequest(url));
+    attachResponseSizeGuard(reply, kMaxJsonResponseBytes);
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            emit auroraForecastReady({}, QString("Aurora forecast unavailable: %1").arg(reply->errorString()));
+            return;
+        }
+        QByteArray data;
+        if (!readBoundedReply(reply, kMaxJsonResponseBytes, data)) {
+            emit auroraForecastReady({}, "Aurora forecast exceeded size limit.");
+            return;
+        }
+        AuroraForecast af = parseSwpcAuroraJson(data);
+        if (!af.valid) {
+            emit auroraForecastReady({}, "Could not parse NOAA SWPC aurora forecast.");
+            return;
+        }
+        emit auroraForecastReady(af, QString());
+    });
+}
+
+void TrackerClient::fetchHazards(double lat, double lon) {
+    if (!isValidCoordinates(lat, lon)) {
+        emit hazardsReady({}, {}, "Hazards: invalid coordinates.");
+        return;
+    }
+
+    struct HazardState {
+        int pending = 2;
+        QVector<HazardEvent> events;
+        int eonetCount = 0;
+        int usgsCount = 0;
+        double lat = 0.0;
+        double lon = 0.0;
+    };
+    auto state = std::make_shared<HazardState>();
+    state->lat = lat;
+    state->lon = lon;
+
+    auto finishOne = [this, state]() {
+        if (--state->pending > 0) return;
+        std::sort(state->events.begin(), state->events.end(),
+                  [](const HazardEvent& a, const HazardEvent& b) { return a.timeMs > b.timeMs; });
+        QVector<MapOverlayFeature> feats = hazardsToMapFeatures(state->events);
+        QString status = QString("Hazards: %1 EONET event(s), %2 USGS quake(s) nearby")
+                             .arg(state->eonetCount)
+                             .arg(state->usgsCount);
+        emit hazardsReady(state->events, feats, status);
+    };
+
+    // 1. NASA EONET open events (filtered client-side within 1500 km)
+    {
+        QUrl url("https://eonet.gsfc.nasa.gov/api/v3/events");
+        QUrlQuery q;
+        q.addQueryItem("status", "open");
+        q.addQueryItem("limit", "200");
+        url.setQuery(q);
+        QNetworkReply* reply = m_nam->get(makeRequest(url));
+        attachResponseSizeGuard(reply, kMaxJsonResponseBytes);
+        connect(reply, &QNetworkReply::finished, this, [reply, state, finishOne]() {
+            reply->deleteLater();
+            QByteArray data;
+            if (reply->error() == QNetworkReply::NoError &&
+                readBoundedReply(reply, kMaxJsonResponseBytes, data)) {
+                auto all = parseEonetJson(data);
+                for (const auto& ev : all) {
+                    if (haversineDistanceKm(ev.lat, ev.lon, state->lat, state->lon) <= 1500.0) {
+                        state->events.append(ev);
+                        ++state->eonetCount;
+                    }
+                }
+            }
+            finishOne();
+        });
+    }
+
+    // 2. USGS Earthquakes (M2.5+, past 7 days, ~10 deg bbox)
+    {
+        const double d = 10.0;
+        QUrl url("https://earthquake.usgs.gov/fdsnws/event/1/query");
+        QUrlQuery q;
+        q.addQueryItem("format", "geojson");
+        q.addQueryItem("starttime", QDateTime::currentDateTimeUtc().addDays(-7).date().toString("yyyy-MM-dd"));
+        q.addQueryItem("minmagnitude", "2.5");
+        q.addQueryItem("orderby", "time");
+        q.addQueryItem("limit", "200");
+        q.addQueryItem("minlatitude", QString::number(qBound(-90.0, lat - d, 90.0), 'f', 3));
+        q.addQueryItem("maxlatitude", QString::number(qBound(-90.0, lat + d, 90.0), 'f', 3));
+        q.addQueryItem("minlongitude", QString::number(qBound(-180.0, lon - d, 180.0), 'f', 3));
+        q.addQueryItem("maxlongitude", QString::number(qBound(-180.0, lon + d, 180.0), 'f', 3));
+        url.setQuery(q);
+        QNetworkReply* reply = m_nam->get(makeRequest(url));
+        attachResponseSizeGuard(reply, kMaxJsonResponseBytes);
+        connect(reply, &QNetworkReply::finished, this, [reply, state, finishOne]() {
+            reply->deleteLater();
+            QByteArray data;
+            if (reply->error() == QNetworkReply::NoError &&
+                readBoundedReply(reply, kMaxJsonResponseBytes, data)) {
+                auto quakes = parseUsgsQuakesJson(data);
+                state->usgsCount = quakes.size();
+                for (const auto& qv : quakes) {
+                    state->events.append(qv);
+                }
+            }
+            finishOne();
+        });
+    }
+}
+
+void TrackerClient::probeGibsLayerTime(const QString& layerId, const QString& layerName,
+                                       int slotMinutes, int maxSlotsBack, bool dateOnly) {
+    const QDateTime nowUtc = QDateTime::currentDateTimeUtc();
+    const QStringList slotsList = dateOnly
+        ? gibsDateSlots(nowUtc, maxSlotsBack + 1)
+        : gibsTimeSlots(nowUtc, maxSlotsBack + 1, slotMinutes);
+    if (slotsList.isEmpty()) {
+        emit gibsLayerTimeReady(layerId, layerName, QString(), "No GIBS time slots.");
+        return;
+    }
+
+    struct ProbeState {
+        int pending = 0;
+        QVector<bool> ok;
+        QStringList slotsList;
+        QString layerId;
+        QString layerName;
+    };
+    auto state = std::make_shared<ProbeState>();
+    state->pending = slotsList.size();
+    state->ok.fill(false, slotsList.size());
+    state->slotsList = slotsList;
+    state->layerId = layerId;
+    state->layerName = layerName;
+
+    for (int i = 0; i < slotsList.size(); ++i) {
+        QUrl url = gibsWmtsTileUrl(layerName, slotsList[i], 0, 0, 0);
+        QNetworkRequest req = makeRequest(url);
+        QNetworkReply* reply = m_nam->head(req);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, state, i]() {
+            reply->deleteLater();
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (reply->error() == QNetworkReply::NoError && status >= 200 && status < 300) {
+                state->ok[i] = true;
+            }
+            if (--state->pending == 0) {
+                for (int k = 0; k < state->slotsList.size(); ++k) {
+                    if (state->ok[k]) {
+                        emit gibsLayerTimeReady(state->layerId, state->layerName, state->slotsList[k], QString());
+                        return;
+                    }
+                }
+                emit gibsLayerTimeReady(state->layerId, state->layerName, QString(), "No recent NASA GIBS imagery found.");
+            }
+        });
+    }
+}
+
+AuroraForecast TrackerClient::parseSwpcAuroraJson(const QByteArray& jsonData) {
+    AuroraForecast af;
+    QJsonDocument doc = QJsonDocument::fromJson(jsonData);
+    if (!doc.isObject()) return af;
+    QJsonObject root = doc.object();
+    af.observedAt = root.value("Observation Time").toString();
+    af.forecastAt = root.value("Forecast Time").toString();
+    QJsonArray coords = root.value("coordinates").toArray();
+    if (coords.isEmpty()) return af;
+
+    af.valid = true;
+    for (const QJsonValue& v : coords) {
+        QJsonArray arr = v.toArray();
+        if (arr.size() < 3) continue;
+        int prob = arr[2].toInt();
+        if (prob < 5) continue; // skip near-zero grid points to keep rendering fast
+        double lon = arr[0].toDouble();
+        if (lon > 180.0) lon -= 360.0;
+        double lat = arr[1].toDouble();
+        if (!isValidCoordinates(lat, lon)) continue;
+        af.points.append(AuroraPoint{lon, lat, prob});
+    }
+    return af;
+}
+
+QVector<HazardEvent> TrackerClient::parseEonetJson(const QByteArray& jsonData) {
+    QVector<HazardEvent> events;
+    QJsonDocument doc = QJsonDocument::fromJson(jsonData);
+    if (!doc.isObject()) return events;
+
+    QJsonArray arr = doc.object().value("events").toArray();
+    for (const QJsonValue& v : arr) {
+        QJsonObject e = v.toObject();
+        QJsonArray geoms = e.value("geometry").toArray();
+        if (geoms.isEmpty()) continue;
+
+        // Pick most recent geometry entry
+        QJsonObject latest = geoms[0].toObject();
+        qint64 bestMs = QDateTime::fromString(latest.value("date").toString(), Qt::ISODate).toMSecsSinceEpoch();
+        for (int i = 1; i < geoms.size(); ++i) {
+            QJsonObject g = geoms[i].toObject();
+            qint64 ms = QDateTime::fromString(g.value("date").toString(), Qt::ISODate).toMSecsSinceEpoch();
+            if (ms > bestMs) {
+                bestMs = ms;
+                latest = g;
+            }
+        }
+
+        double lon = 0.0, lat = 0.0;
+        bool hasCoord = false;
+        const QString gType = latest.value("type").toString();
+        if (gType == "Point") {
+            QJsonArray c = latest.value("coordinates").toArray();
+            if (c.size() >= 2) {
+                lon = c[0].toDouble();
+                lat = c[1].toDouble();
+                hasCoord = isValidCoordinates(lat, lon);
+            }
+        } else if (gType == "Polygon") {
+            QJsonArray rings = latest.value("coordinates").toArray();
+            if (!rings.isEmpty()) {
+                QJsonArray ring = rings[0].toArray();
+                if (!ring.isEmpty()) {
+                    double sLon = 0.0, sLat = 0.0;
+                    int cnt = 0;
+                    for (const QJsonValue& ptVal : ring) {
+                        QJsonArray pair = ptVal.toArray();
+                        if (pair.size() >= 2) {
+                            sLon += pair[0].toDouble();
+                            sLat += pair[1].toDouble();
+                            ++cnt;
+                        }
+                    }
+                    if (cnt > 0) {
+                        lon = sLon / cnt;
+                        lat = sLat / cnt;
+                        hasCoord = isValidCoordinates(lat, lon);
+                    }
+                }
+            }
+        }
+        if (!hasCoord) continue;
+
+        HazardEvent he;
+        he.id = e.value("id").toString(QString("eonet-%1").arg(events.size()));
+        he.title = e.value("title").toString("Natural Event");
+        QJsonArray cats = e.value("categories").toArray();
+        if (!cats.isEmpty()) {
+            he.category = cats[0].toObject().value("title").toString();
+        }
+        he.lat = lat;
+        he.lon = lon;
+        he.timeMs = bestMs > 0 ? bestMs : 0;
+        if (latest.value("magnitudeValue").isDouble()) {
+            he.hasMagnitude = true;
+            he.magnitude = latest.value("magnitudeValue").toDouble();
+            he.magnitudeUnit = latest.value("magnitudeUnit").toString();
+        }
+        he.url = e.value("link").toString();
+        he.source = "NASA EONET";
+        events.append(he);
+    }
+    return events;
+}
+
+QVector<HazardEvent> TrackerClient::parseUsgsQuakesJson(const QByteArray& jsonData) {
+    QVector<HazardEvent> events;
+    QJsonDocument doc = QJsonDocument::fromJson(jsonData);
+    if (!doc.isObject()) return events;
+
+    QJsonArray feats = doc.object().value("features").toArray();
+    for (const QJsonValue& v : feats) {
+        QJsonObject f = v.toObject();
+        QJsonObject props = f.value("properties").toObject();
+        QJsonArray coords = f.value("geometry").toObject().value("coordinates").toArray();
+        if (coords.size() < 2) continue;
+        double lon = coords[0].toDouble();
+        double lat = coords[1].toDouble();
+        if (!isValidCoordinates(lat, lon)) continue;
+
+        HazardEvent he;
+        he.id = f.value("id").toString(QString("usgs-%1").arg(events.size()));
+        he.title = props.value("place").toString("Earthquake");
+        he.category = "Earthquake";
+        he.lat = lat;
+        he.lon = lon;
+        he.timeMs = static_cast<qint64>(props.value("time").toDouble(0.0));
+        if (props.value("mag").isDouble()) {
+            he.hasMagnitude = true;
+            he.magnitude = props.value("mag").toDouble();
+            he.magnitudeUnit = "M";
+        }
+        he.url = props.value("url").toString();
+        he.source = "USGS";
+        events.append(he);
+    }
+    return events;
+}
+
+QVector<MapOverlayFeature> TrackerClient::hazardsToMapFeatures(const QVector<HazardEvent>& events) {
+    QVector<MapOverlayFeature> out;
+    out.reserve(events.size());
+    for (const auto& h : events) {
+        MapOverlayFeature f;
+        f.layer = TrackerLayer::Hazards;
+        f.id = h.id;
+        f.category = h.category.isEmpty() ? "Hazard" : h.category;
+        f.source = h.source;
+        if (h.hasMagnitude && h.category == "Earthquake") {
+            f.title = QString("M%1 — %2").arg(h.magnitude, 0, 'f', 1).arg(h.title);
+        } else {
+            f.title = h.title;
+        }
+        QString timeStr = h.timeMs > 0
+            ? QDateTime::fromMSecsSinceEpoch(h.timeMs).toLocalTime().toString("MMM d, h:mm AP")
+            : QString("Unknown time");
+        f.subtitle = QString("%1 • %2").arg(f.category, timeStr);
+        QStringList det;
+        det << QString("Source: %1").arg(h.source);
+        det << QString("Category: %1").arg(f.category);
+        if (h.hasMagnitude) {
+            det << QString("Magnitude: %1 %2").arg(h.magnitude, 0, 'f', 1).arg(h.magnitudeUnit).trimmed();
+        }
+        det << QString("Coordinates: %1, %2").arg(h.lat, 0, 'f', 3).arg(h.lon, 0, 'f', 3);
+        det << QString("Time: %1").arg(timeStr);
+        f.details = det.join(" | ");
+
+        const QString catLow = f.category.toLower();
+        if (catLow.contains("earthquake")) {
+            f.fillColor = QColor(220, 60, 40, 220);
+            f.strokeColor = QColor(130, 20, 15, 255);
+        } else if (catLow.contains("wildfire") || catLow.contains("fire")) {
+            f.fillColor = QColor(235, 130, 20, 225);
+            f.strokeColor = QColor(150, 65, 5, 255);
+        } else if (catLow.contains("volcano")) {
+            f.fillColor = QColor(180, 30, 70, 225);
+            f.strokeColor = QColor(100, 10, 35, 255);
+        } else if (catLow.contains("storm")) {
+            f.fillColor = QColor(30, 145, 220, 220);
+            f.strokeColor = QColor(15, 80, 140, 255);
+        } else {
+            f.fillColor = QColor(125, 85, 200, 220);
+            f.strokeColor = QColor(70, 40, 130, 255);
+        }
+        f.points.append(QPointF(h.lon, h.lat));
+        f.labelPos = QPointF(h.lon, h.lat);
+        f.hasLabelPos = true;
+        out.append(f);
+    }
+    return out;
 }
 
 } // namespace fw

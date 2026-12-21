@@ -5,6 +5,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QLineEdit;
 class QSpinBox;
 
 namespace fw {
@@ -26,6 +27,7 @@ private:
     QCheckBox* m_closeToTrayCheck = nullptr;
     QCheckBox* m_startMinimizedCheck = nullptr;
     QCheckBox* m_snarkyCheck = nullptr;
+    QLineEdit* m_nasaKeyEdit = nullptr;
 };
 
 } // namespace fw

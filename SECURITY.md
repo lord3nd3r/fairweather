@@ -25,9 +25,13 @@ Fairweather has **no user accounts, analytics, or telemetry**, and it does **not
 
 All outbound requests use HTTPS with `QNetworkRequest::NoLessSafeRedirectPolicy` (HTTPS-to-HTTP downgrades are blocked), explicit timeouts, and bounded response sizes:
 
-- **Open-Meteo** (`geocoding-api.open-meteo.com`, `api.open-meteo.com`): searched city/ZIP queries and selected location coordinates for forecasts.
+- **Open-Meteo** (`geocoding-api.open-meteo.com`, `api.open-meteo.com`, `air-quality-api.open-meteo.com`, `marine-api.open-meteo.com`): searched city/ZIP queries and selected location coordinates for forecasts, air quality, and marine conditions.
 - **Zippopotam.us** (`api.zippopotam.us`): fallback lookup for 5-digit US ZIP codes.
-- **NOAA / NWS / NHC / SPC / WPC / NESDIS** (`api.weather.gov`, `www.nhc.noaa.gov`, `www.spc.noaa.gov`, `mapservices.weather.noaa.gov`, `radar.weather.gov`, `cdn.star.nesdis.noaa.gov`): US alerts, radar station discovery, storm trackers, and radar/satellite imagery.
+- **NOAA / NWS / NHC / SPC / WPC / NESDIS / SWPC** (`api.weather.gov`, `www.nhc.noaa.gov`, `www.spc.noaa.gov`, `mapservices.weather.noaa.gov`, `radar.weather.gov`, `cdn.star.nesdis.noaa.gov`, `services.swpc.noaa.gov`): US alerts, radar station discovery, storm trackers, radar/satellite imagery, Planetary K-index, and OVATION Aurora Oval.
+- **Environment and Climate Change Canada (ECCC)** (`api.weather.gc.ca`, `geo.weather.gc.ca`): Canadian weather alerts and GeoMet WMS radar tiles.
+- **Deutscher Wetterdienst (DWD)** (`maps.dwd.de`): German weather warnings (WFS) and precipitation radar WMS tiles.
+- **NASA** (`gibs.earthdata.nasa.gov`, `eonet.gsfc.nasa.gov`, `api.nasa.gov`): GIBS WMTS cloud/precipitation/snow tiles, EONET natural hazard events, and historical InSight Mars Weather (uses `DEMO_KEY` by default or an optional user-supplied key stored in `settings.json` with `0600` permissions; never logged).
+- **USGS** (`earthquake.usgs.gov`): recent earthquake GeoJSON feed when the map Hazards layer is enabled.
 - **OpenStreetMap** (`tile.openstreetmap.org`): base map tiles.
 - **Iowa Environmental Mesonet** (`mesonet.agron.iastate.edu`): US NEXRAD radar and GOES-East map tiles.
 - **RainViewer** (`api.rainviewer.com`, `*.rainviewer.com`): international radar tiles outside the US.

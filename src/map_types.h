@@ -12,7 +12,43 @@ namespace fw {
 enum class TrackerLayer {
     Hurricane,
     SevereTornado,
-    IceWinter
+    IceWinter,
+    AlertAreas,
+    Hazards
+};
+
+enum class MapOverlayKind {
+    None,
+    GibsPrecip,
+    GibsSnow,
+    AuroraOval
+};
+
+struct AuroraPoint {
+    double lon = 0.0; // -180..180
+    double lat = 0.0; // -90..90
+    int probability = 0; // 0..100
+};
+
+struct AuroraForecast {
+    bool valid = false;
+    QString observedAt;
+    QString forecastAt;
+    QVector<AuroraPoint> points;
+};
+
+struct HazardEvent {
+    QString id;
+    QString title;
+    QString category;
+    double lat = 0.0;
+    double lon = 0.0;
+    qint64 timeMs = 0;
+    bool hasMagnitude = false;
+    double magnitude = 0.0;
+    QString magnitudeUnit;
+    QString url;
+    QString source;
 };
 
 struct MapPolygon {
@@ -90,6 +126,39 @@ inline bool pointInRing(const QPointF& pt, const QVector<QPointF>& ring) {
         if (intersect) inside = !inside;
     }
     return inside;
+}
+
+// Web Mercator (EPSG:3857) tile bounds in meters: (minX, minY, maxX, maxY)
+struct WebMercatorBbox {
+    double minX = 0.0;
+    double minY = 0.0;
+    double maxX = 0.0;
+    double maxY = 0.0;
+};
+
+inline WebMercatorBbox tileToWebMercatorBbox(int z, int x, int y) {
+    constexpr double kOriginShift = 20037508.342789244;
+    double n = std::pow(2.0, z);
+    double tileSpan = (2.0 * kOriginShift) / n;
+    WebMercatorBbox b;
+    b.minX = -kOriginShift + x * tileSpan;
+    b.maxX = b.minX + tileSpan;
+    b.maxY = kOriginShift - y * tileSpan;
+    b.minY = b.maxY - tileSpan;
+    return b;
+}
+
+inline double haversineDistanceKm(double lat1, double lon1, double lat2, double lon2) {
+    constexpr double kEarthRadiusKm = 6371.0;
+    double dLat = qDegreesToRadians(lat2 - lat1);
+    double dLon = qDegreesToRadians(lon2 - lon1);
+    double rLat1 = qDegreesToRadians(lat1);
+    double rLat2 = qDegreesToRadians(lat2);
+    double a = std::sin(dLat / 2.0) * std::sin(dLat / 2.0) +
+               std::cos(rLat1) * std::cos(rLat2) *
+               std::sin(dLon / 2.0) * std::sin(dLon / 2.0);
+    double c = 2.0 * std::atan2(std::sqrt(a), std::sqrt(qMax(0.0, 1.0 - a)));
+    return kEarthRadiusKm * c;
 }
 
 inline bool pointInFeature(const QPointF& lonLat, const MapOverlayFeature& f) {

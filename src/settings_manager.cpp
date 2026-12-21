@@ -98,6 +98,7 @@ AppSettings SettingsManager::load() const {
     s.closeToTray = obj.value("closeToTray").toBool(true);
     s.startMinimized = obj.value("startMinimized").toBool(false);
     s.snarkyMode = obj.value("snarkyMode").toBool(false);
+    s.nasaApiKey = obj.value("nasaApiKey").toString().trimmed();
 
     QJsonArray locArr = obj.value("locations").toArray();
     for (const QJsonValue& v : locArr) {
@@ -148,6 +149,7 @@ bool SettingsManager::save(const AppSettings& settings) const {
     obj["closeToTray"] = settings.closeToTray;
     obj["startMinimized"] = settings.startMinimized;
     obj["snarkyMode"] = settings.snarkyMode;
+    obj["nasaApiKey"] = settings.nasaApiKey.trimmed();
     obj["activeLocationIndex"] = settings.activeLocationIndex;
 
     QJsonArray locArr;

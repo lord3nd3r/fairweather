@@ -148,6 +148,132 @@ QString formatPrecip(double mm, UnitSystem units) {
     return QString("%1 mm").arg(mm, 0, 'f', 1);
 }
 
+QString formatWaveHeight(double meters, UnitSystem units) {
+    if (units == UnitSystem::US) {
+        return QString("%1 ft").arg(meters * 3.28084, 0, 'f', 1);
+    }
+    return QString("%1 m").arg(meters, 0, 'f', 1);
+}
+
+QString usAqiCategory(double aqi) {
+    if (aqi <= 50.0) return "Good";
+    if (aqi <= 100.0) return "Moderate";
+    if (aqi <= 150.0) return "Unhealthy for Sensitive Groups";
+    if (aqi <= 200.0) return "Unhealthy";
+    if (aqi <= 300.0) return "Very Unhealthy";
+    return "Hazardous";
+}
+
+QString europeanAqiCategory(double aqi) {
+    if (aqi <= 20.0) return "Good";
+    if (aqi <= 40.0) return "Fair";
+    if (aqi <= 60.0) return "Moderate";
+    if (aqi <= 80.0) return "Poor";
+    if (aqi <= 100.0) return "Very Poor";
+    return "Extremely Poor";
+}
+
+QString geomagneticScaleForKp(double kp) {
+    if (kp >= 9.0) return "G5 Extreme Storm";
+    if (kp >= 8.0) return "G4 Severe Storm";
+    if (kp >= 7.0) return "G3 Strong Storm";
+    if (kp >= 6.0) return "G2 Moderate Storm";
+    if (kp >= 5.0) return "G1 Minor Storm";
+    if (kp >= 4.0) return "Active (G0)";
+    if (kp >= 3.0) return "Unsettled (G0)";
+    return "Quiet (G0)";
+}
+
+AlertProviderId alertProviderForCountry(const QString& countryCode, const QString& country) {
+    const QString code = countryCode.trimmed().toUpper();
+    if (code == "US" || country.compare("United States", Qt::CaseInsensitive) == 0) {
+        return AlertProviderId::Nws;
+    }
+    if (code == "CA" || country.compare("Canada", Qt::CaseInsensitive) == 0) {
+        return AlertProviderId::Eccc;
+    }
+    if (code == "DE" || country.compare("Germany", Qt::CaseInsensitive) == 0) {
+        return AlertProviderId::Dwd;
+    }
+    return AlertProviderId::None;
+}
+
+QString alertProviderLabel(AlertProviderId id) {
+    switch (id) {
+        case AlertProviderId::Nws:  return "NOAA / National Weather Service (US)";
+        case AlertProviderId::Eccc: return "Environment and Climate Change Canada (CA)";
+        case AlertProviderId::Dwd:  return "Deutscher Wetterdienst (DE)";
+        case AlertProviderId::None: return "No regional alert provider";
+    }
+    return "No regional alert provider";
+}
+
+RadarSource defaultRadarSourceForLocation(const Location& loc) {
+    if (loc.isUS()) return RadarSource::IemNexrad;
+    if (loc.isCanada()) return RadarSource::EcccWms;
+    if (loc.isGermany()) return RadarSource::DwdWms;
+    return RadarSource::RainViewer;
+}
+
+QString gibsSatelliteLayerForLongitude(double lon, QString* outSatName) {
+    if (!std::isfinite(lon)) return {};
+    struct SatDef { const char* name; double subLon; const char* layer; };
+    static const SatDef kSats[] = {
+        {"GOES-East", -75.2, "GOES-East_ABI_Band13_Clean_Infrared"},
+        {"GOES-West", -137.0, "GOES-West_ABI_Band13_Clean_Infrared"},
+        {"Himawari", 140.7, "Himawari_AHI_Band13_Clean_Infrared"},
+    };
+    auto angDist = [](double a, double b) {
+        double d = std::fmod(std::fabs(a - b), 360.0);
+        return d > 180.0 ? 360.0 - d : d;
+    };
+    const SatDef* best = nullptr;
+    double bestDist = 1e9;
+    for (const auto& s : kSats) {
+        double d = angDist(lon, s.subLon);
+        if (d < bestDist) {
+            bestDist = d;
+            best = &s;
+        }
+    }
+    if (!best || bestDist > 70.0) return {};
+    if (outSatName) *outSatName = QString::fromLatin1(best->name);
+    return QString::fromLatin1(best->layer);
+}
+
+QStringList gibsTimeSlots(const QDateTime& utcNow, int count, int slotMinutes) {
+    QStringList out;
+    if (count <= 0 || slotMinutes <= 0) return out;
+    QDateTime dt = utcNow.toUTC();
+    int minute = (dt.time().minute() / slotMinutes) * slotMinutes;
+    dt.setTime(QTime(dt.time().hour(), minute, 0, 0));
+    out.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        out.append(dt.addSecs(-static_cast<qint64>(i) * slotMinutes * 60)
+                       .toString("yyyy-MM-dd'T'HH:mm:ss'Z'"));
+    }
+    return out;
+}
+
+QStringList gibsDateSlots(const QDateTime& utcNow, int count) {
+    QStringList out;
+    if (count <= 0) return out;
+    QDate d = utcNow.toUTC().date();
+    out.reserve(count);
+    for (int i = 0; i < count; ++i) {
+        out.append(d.addDays(-i).toString("yyyy-MM-dd"));
+    }
+    return out;
+}
+
+QUrl gibsWmtsTileUrl(const QString& layer, const QString& timeStr, int z, int x, int y) {
+    return QUrl(QString("https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/%1/default/%2/GoogleMapsCompatible_Level6/%3/%4/%5.png")
+                    .arg(layer, timeStr)
+                    .arg(z)
+                    .arg(y)
+                    .arg(x));
+}
+
 MoonInfo calculateMoonInfo(const QDateTime& utcTime) {
     // Synodic month reference: known New Moon on 2000-01-06 18:14:00 UTC
     const QDateTime epoch(QDate(2000, 1, 6), QTime(18, 14, 0), QTimeZone::utc());
@@ -327,6 +453,26 @@ bool isAllowedMediaUrl(const QUrl& url) {
     }
     QString host = url.host().toLower();
     return host == "radar.weather.gov" || host == "cdn.star.nesdis.noaa.gov";
+}
+
+bool isAllowedTileUrl(const QUrl& url) {
+    if (!url.isValid() || url.scheme().compare("https", Qt::CaseInsensitive) != 0) {
+        return false;
+    }
+    if (!url.userInfo().isEmpty()) {
+        return false;
+    }
+    if (url.port() != -1 && url.port() != 443) {
+        return false;
+    }
+    const QString host = url.host().toLower();
+    return host == "tile.openstreetmap.org" ||
+           host == "mesonet.agron.iastate.edu" ||
+           host == "gibs.earthdata.nasa.gov" ||
+           host == "geo.weather.gc.ca" ||
+           host == "maps.dwd.de" ||
+           host == "tilecache.rainviewer.com" ||
+           host.endsWith(".rainviewer.com");
 }
 
 QString csvEscapeField(const QString& field) {

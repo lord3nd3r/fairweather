@@ -2,6 +2,7 @@
 
 #include <QDate>
 #include <QDateTime>
+#include <QPointF>
 #include <QString>
 #include <QVector>
 #include <cmath>
@@ -96,6 +97,16 @@ struct Location {
                country.compare("United States", Qt::CaseInsensitive) == 0;
     }
 
+    bool isCanada() const {
+        return countryCode.compare("CA", Qt::CaseInsensitive) == 0 ||
+               country.compare("Canada", Qt::CaseInsensitive) == 0;
+    }
+
+    bool isGermany() const {
+        return countryCode.compare("DE", Qt::CaseInsensitive) == 0 ||
+               country.compare("Germany", Qt::CaseInsensitive) == 0;
+    }
+
     bool isValid() const {
         return !name.isEmpty() && isValidCoordinates(latitude, longitude) &&
                (latitude != 0.0 || longitude != 0.0);
@@ -152,6 +163,99 @@ struct WeatherAlert {
     QString senderName;
     QDateTime effective;
     QDateTime expires;
+    QString source;
+    QString providerId;
+    QVector<QVector<QPointF>> polygonRings; // outer rings as (lon, lat)
+};
+
+enum class AlertProviderId {
+    Nws,
+    Eccc,
+    Dwd,
+    None
+};
+
+enum class RadarSource {
+    Auto,
+    IemNexrad,
+    EcccWms,
+    DwdWms,
+    RainViewer
+};
+
+struct AirQualityData {
+    bool valid = false;
+    QDateTime observedAt;
+    bool hasUsAqi = false;
+    double usAqi = 0.0;
+    bool hasEuropeanAqi = false;
+    double europeanAqi = 0.0;
+    bool hasPm25 = false;
+    double pm25 = 0.0;
+    bool hasPm10 = false;
+    double pm10 = 0.0;
+    bool hasOzone = false;
+    double ozone = 0.0;
+    bool hasNo2 = false;
+    double no2 = 0.0;
+    bool hasSo2 = false;
+    double so2 = 0.0;
+    bool hasCo = false;
+    double co = 0.0;
+    bool hasUvIndex = false;
+    double uvIndex = 0.0;
+    bool hasDust = false;
+    double dust = 0.0;
+};
+
+struct MarineData {
+    bool valid = false;
+    bool hasData = false; // false for inland locations
+    QDateTime observedAt;
+    bool hasWaveHeight = false;
+    double waveHeightM = 0.0;
+    bool hasWavePeriod = false;
+    double wavePeriodS = 0.0;
+    bool hasWaveDirection = false;
+    int waveDirectionDeg = 0;
+    bool hasWindWaveHeight = false;
+    double windWaveHeightM = 0.0;
+    bool hasSwellHeight = false;
+    double swellHeightM = 0.0;
+    bool hasSwellPeriod = false;
+    double swellPeriodS = 0.0;
+    bool hasSwellDirection = false;
+    int swellDirectionDeg = 0;
+    bool hasSeaSurfaceTemp = false;
+    double seaSurfaceTempC = 0.0;
+};
+
+struct MarsSol {
+    QString sol;
+    QString firstUtc;
+    QString lastUtc;
+    QString season;
+    bool hasTemp = false;
+    double tempAvgC = 0.0;
+    double tempMinC = 0.0;
+    double tempMaxC = 0.0;
+    bool hasPressure = false;
+    double pressureAvgPa = 0.0;
+    bool hasWind = false;
+    double windAvgMs = 0.0;
+    QString windDirection;
+};
+
+struct MarsWeatherData {
+    bool valid = false;
+    QVector<MarsSol> sols; // newest sol first
+};
+
+struct SpaceWeatherSummary {
+    bool valid = false;
+    QString observedUtc;
+    double kpIndex = 0.0;
+    QString geomagneticScale;
 };
 
 struct MoonInfo {
@@ -187,6 +291,7 @@ struct AppSettings {
     bool closeToTray = true;
     bool startMinimized = false;
     bool snarkyMode = false; // optional "Abuse Me" snarky forecast commentary
+    QString nasaApiKey;      // optional NASA API key for InSight Mars Weather (empty => DEMO_KEY)
 };
 
 } // namespace fw

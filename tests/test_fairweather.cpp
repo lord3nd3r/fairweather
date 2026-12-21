@@ -544,6 +544,271 @@ private slots:
                               QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther)));
 #endif
     }
+
+    void testAirQualityAndMarineParsers() {
+        const QByteArray aqJson = R"({
+            "current": {
+                "time": "2026-12-20T18:00",
+                "us_aqi": 42,
+                "european_aqi": 28,
+                "pm2_5": 8.4,
+                "pm10": 14.2,
+                "ozone": 61.5,
+                "nitrogen_dioxide": 12.1,
+                "sulphur_dioxide": 2.3,
+                "carbon_monoxide": 210.0,
+                "uv_index": 3.4,
+                "dust": 1.5
+            }
+        })";
+        fw::AirQualityData aq;
+        QVERIFY(fw::WeatherClient::parseOpenMeteoAirQuality(aqJson, aq));
+        QVERIFY(aq.valid);
+        QVERIFY(aq.hasUsAqi);
+        QCOMPARE(qRound(aq.usAqi), 42);
+        QCOMPARE(fw::usAqiCategory(aq.usAqi), QString("Good"));
+        QCOMPARE(fw::usAqiCategory(125.0), QString("Unhealthy for Sensitive Groups"));
+        QCOMPARE(fw::europeanAqiCategory(aq.europeanAqi), QString("Fair"));
+        QVERIFY(aq.hasPm25 && qAbs(aq.pm25 - 8.4) < 0.01);
+        QVERIFY(aq.hasOzone && qAbs(aq.ozone - 61.5) < 0.01);
+        QVERIFY(aq.hasUvIndex && qAbs(aq.uvIndex - 3.4) < 0.01);
+
+        const QByteArray marineJson = R"({
+            "current": {
+                "time": "2026-12-20T18:00",
+                "wave_height": 1.5,
+                "wave_period": 8.2,
+                "wave_direction": 270,
+                "wind_wave_height": 0.6,
+                "swell_wave_height": 1.2,
+                "swell_wave_period": 11.4,
+                "swell_wave_direction": 295,
+                "sea_surface_temperature": 9.5
+            }
+        })";
+        fw::MarineData md;
+        QVERIFY(fw::WeatherClient::parseOpenMeteoMarine(marineJson, md));
+        QVERIFY(md.valid);
+        QVERIFY(md.hasData);
+        QVERIFY(md.hasWaveHeight && qAbs(md.waveHeightM - 1.5) < 0.01);
+        QCOMPARE(md.waveDirectionDeg, 270);
+        QCOMPARE(fw::formatWaveHeight(1.0, fw::UnitSystem::Metric), QString("1.0 m"));
+        QCOMPARE(fw::formatWaveHeight(1.0, fw::UnitSystem::US), QString("3.3 ft"));
+
+        const QByteArray inlandMarineJson = R"({
+            "current": {
+                "time": "2026-12-20T18:00",
+                "wave_height": null,
+                "wave_period": null,
+                "swell_wave_height": null,
+                "sea_surface_temperature": null
+            }
+        })";
+        fw::MarineData inland;
+        QVERIFY(fw::WeatherClient::parseOpenMeteoMarine(inlandMarineJson, inland));
+        QVERIFY(inland.valid);
+        QVERIFY(!inland.hasData);
+    }
+
+    void testMarsAndSpaceWeatherParsers() {
+        const QByteArray marsJson = R"({
+            "sol_keys": ["675", "676"],
+            "675": {
+                "Season": "fall",
+                "First_UTC": "2020-10-19T18:32:20Z",
+                "Last_UTC": "2020-10-20T19:11:55Z",
+                "AT": { "av": -62.3, "mn": -96.9, "mx": -15.9 },
+                "PRE": { "av": 750.6 },
+                "HWS": { "av": 7.2 },
+                "WD": { "most_common": { "compass_point": "WNW" } }
+            },
+            "676": {
+                "Season": "fall",
+                "AT": { "av": -61.0, "mn": -95.0, "mx": -14.2 },
+                "PRE": { "av": 748.1 },
+                "HWS": { "av": 6.5 },
+                "WD": { "most_common": { "compass_point": "NW" } }
+            }
+        })";
+        fw::MarsWeatherData mars;
+        QVERIFY(fw::WeatherClient::parseNasaInsightMars(marsJson, mars));
+        QVERIFY(mars.valid);
+        QCOMPARE(mars.sols.size(), 2);
+        QCOMPARE(mars.sols[0].sol, QString("676"));
+        QCOMPARE(mars.sols[0].windDirection, QString("NW"));
+        QVERIFY(mars.sols[1].hasTemp && qAbs(mars.sols[1].tempAvgC - (-62.3)) < 0.01);
+
+        fw::MarsWeatherData emptyMars;
+        QVERIFY(fw::WeatherClient::parseNasaInsightMars(R"({"sol_keys": []})", emptyMars));
+        QVERIFY(emptyMars.valid);
+        QVERIFY(emptyMars.sols.isEmpty());
+
+        const QByteArray kpJson = R"([
+            ["time_tag", "Kp", "a_running", "station_count"],
+            ["2026-12-20 15:00:00.000", "2.33", "9", "8"],
+            ["2026-12-20 18:00:00.000", "5.33", "56", "8"]
+        ])";
+        fw::SpaceWeatherSummary sw;
+        QVERIFY(fw::WeatherClient::parseSwpcKpIndex(kpJson, sw));
+        QVERIFY(sw.valid);
+        QVERIFY(qAbs(sw.kpIndex - 5.33) < 0.01);
+        QCOMPARE(sw.geomagneticScale, QString("G1 Minor Storm"));
+        QCOMPARE(fw::geomagneticScaleForKp(2.0), QString("Quiet (G0)"));
+    }
+
+    void testAuroraAndHazardsParsers() {
+        const QByteArray auroraJson = R"({
+            "Observation Time": "2026-12-20T18:00:00Z",
+            "Forecast Time": "2026-12-20T18:45:00Z",
+            "coordinates": [
+                [240, 65, 22],
+                [15, 70, 55],
+                [10, 40, 2]
+            ]
+        })";
+        fw::AuroraForecast af = fw::TrackerClient::parseSwpcAuroraJson(auroraJson);
+        QVERIFY(af.valid);
+        QCOMPARE(af.points.size(), 2);
+        QCOMPARE(af.points[0].lon, -120.0);
+        QCOMPARE(af.points[0].probability, 22);
+        QCOMPARE(af.points[1].lon, 15.0);
+
+        const QByteArray eonetJson = R"({
+            "events": [{
+                "id": "EONET_1234",
+                "title": "Cascade Wildfire",
+                "categories": [{"id": "wildfires", "title": "Wildfires"}],
+                "geometry": [{
+                    "date": "2026-12-20T12:00:00Z",
+                    "type": "Point",
+                    "coordinates": [-121.5, 47.6]
+                }]
+            }]
+        })";
+        auto eonet = fw::TrackerClient::parseEonetJson(eonetJson);
+        QCOMPARE(eonet.size(), 1);
+        QCOMPARE(eonet[0].title, QString("Cascade Wildfire"));
+        QCOMPARE(eonet[0].category, QString("Wildfires"));
+        QVERIFY(qAbs(eonet[0].lat - 47.6) < 0.001);
+
+        const QByteArray usgsJson = R"({
+            "features": [{
+                "id": "uw12345",
+                "properties": { "mag": 3.8, "place": "12 km E of Seattle, WA", "time": 1797780000000 },
+                "geometry": { "type": "Point", "coordinates": [-122.15, 47.61, 14.2] }
+            }]
+        })";
+        auto quakes = fw::TrackerClient::parseUsgsQuakesJson(usgsJson);
+        QCOMPARE(quakes.size(), 1);
+        QVERIFY(quakes[0].hasMagnitude && qAbs(quakes[0].magnitude - 3.8) < 0.01);
+        auto feats = fw::TrackerClient::hazardsToMapFeatures(quakes);
+        QCOMPARE(feats.size(), 1);
+        QVERIFY(feats[0].title.startsWith("M3.8"));
+    }
+
+    void testInternationalAlertsAndRegionalRouting() {
+        QCOMPARE(fw::alertProviderForCountry("US"), fw::AlertProviderId::Nws);
+        QCOMPARE(fw::alertProviderForCountry("CA"), fw::AlertProviderId::Eccc);
+        QCOMPARE(fw::alertProviderForCountry("DE"), fw::AlertProviderId::Dwd);
+        QCOMPARE(fw::alertProviderForCountry("JP"), fw::AlertProviderId::None);
+
+        fw::Location seattle; seattle.countryCode = "US";
+        fw::Location toronto; toronto.countryCode = "CA";
+        fw::Location berlin; berlin.countryCode = "DE";
+        fw::Location tokyo; tokyo.countryCode = "JP";
+        QCOMPARE(fw::defaultRadarSourceForLocation(seattle), fw::RadarSource::IemNexrad);
+        QCOMPARE(fw::defaultRadarSourceForLocation(toronto), fw::RadarSource::EcccWms);
+        QCOMPARE(fw::defaultRadarSourceForLocation(berlin), fw::RadarSource::DwdWms);
+        QCOMPARE(fw::defaultRadarSourceForLocation(tokyo), fw::RadarSource::RainViewer);
+
+        const QDateTime nowUtc = QDateTime::fromString("2026-12-20T18:00:00Z", Qt::ISODate);
+
+        const QByteArray ecccJson = R"({
+            "features": [{
+                "properties": {
+                    "alert_code": "WW",
+                    "alert_type": "warning",
+                    "risk_colour_en": "orange",
+                    "status_en": "active",
+                    "alert_name_en": "winter storm warning",
+                    "alert_short_name_en": "winter storm",
+                    "feature_name_en": "City of Toronto",
+                    "province": "ON",
+                    "alert_text_en": "Heavy snow expected.",
+                    "publication_datetime": "2026-12-20T15:00:00Z",
+                    "expiration_datetime": "2026-12-21T06:00:00Z"
+                },
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[-80.0, 43.0], [-78.5, 43.0], [-78.5, 44.2], [-80.0, 44.2], [-80.0, 43.0]]]
+                }
+            }]
+        })";
+        auto caAlerts = fw::WeatherClient::parseEcccAlerts(ecccJson, 43.65, -79.38, nowUtc);
+        QCOMPARE(caAlerts.size(), 1);
+        QCOMPARE(caAlerts[0].severity, QString("Severe"));
+        QCOMPARE(caAlerts[0].providerId, QString("eccc"));
+        QCOMPARE(caAlerts[0].polygonRings.size(), 1);
+        QCOMPARE(fw::WeatherClient::parseEcccAlerts(ecccJson, 49.28, -123.12, nowUtc).size(), 0);
+
+        const QByteArray dwdJson = R"({
+            "features": [{
+                "properties": {
+                    "ID_ALERT": "DE-999",
+                    "SEVERITY": "Moderate",
+                    "EC_GROUP": "Sturm",
+                    "HEADLINE": "Amtliche WARNUNG vor STURMBOEEN",
+                    "SENDERNAME": "DWD / RZ Potsdam",
+                    "ONSET": "2026-12-20T14:00:00Z",
+                    "EXPIRES": "2026-12-21T02:00:00Z"
+                },
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[52.0, 12.8], [52.0, 14.0], [53.0, 14.0], [53.0, 12.8], [52.0, 12.8]]]
+                }
+            }]
+        })";
+        auto deAlerts = fw::WeatherClient::parseDwdAlerts(dwdJson, 52.52, 13.40, nowUtc);
+        QCOMPARE(deAlerts.size(), 1);
+        QCOMPARE(deAlerts[0].severity, QString("Moderate"));
+        QCOMPARE(deAlerts[0].providerId, QString("dwd"));
+        QCOMPARE(deAlerts[0].polygonRings.size(), 1);
+        QVERIFY(qAbs(deAlerts[0].polygonRings[0][0].x() - 12.8) < 0.01);
+        QVERIFY(qAbs(deAlerts[0].polygonRings[0][0].y() - 52.0) < 0.01);
+    }
+
+    void testGibsTileHelpersAndSettingsNasaKey() {
+        QString satName;
+        QString eastLayer = fw::gibsSatelliteLayerForLongitude(-80.0, &satName);
+        QCOMPARE(satName, QString("GOES-East"));
+        QVERIFY(eastLayer.contains("GOES-East"));
+
+        QString westLayer = fw::gibsSatelliteLayerForLongitude(-122.3, &satName);
+        QCOMPARE(satName, QString("GOES-West"));
+        QVERIFY(westLayer.contains("GOES-West"));
+
+        QString europeLayer = fw::gibsSatelliteLayerForLongitude(13.4, &satName);
+        QVERIFY(europeLayer.isEmpty());
+
+        QUrl gibsUrl = fw::gibsWmtsTileUrl("IMERG_Precipitation_Rate_30min", "2026-12-20T12:00:00Z", 3, 2, 1);
+        QVERIFY(gibsUrl.toString().endsWith("/3/1/2.png"));
+        QVERIFY(fw::isAllowedTileUrl(gibsUrl));
+        QVERIFY(fw::isAllowedTileUrl(QUrl("https://geo.weather.gc.ca/geomet?service=WMS")));
+        QVERIFY(fw::isAllowedTileUrl(QUrl("https://maps.dwd.de/geoserver/dwd/wms?service=WMS")));
+        QVERIFY(!fw::isAllowedTileUrl(QUrl("http://gibs.earthdata.nasa.gov/tile.png")));
+        QVERIFY(!fw::isAllowedTileUrl(QUrl("https://evil.example.com/tile.png")));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        fw::SettingsManager mgr(dir.filePath("settings.json"));
+        fw::AppSettings s = mgr.load();
+        QCOMPARE(s.nasaApiKey, QString());
+        s.nasaApiKey = "TEST_KEY_12345";
+        QVERIFY(mgr.save(s));
+        fw::AppSettings loaded = mgr.load();
+        QCOMPARE(loaded.nasaApiKey, QString("TEST_KEY_12345"));
+    }
+
 };
 
 QTEST_MAIN(FairweatherTests)

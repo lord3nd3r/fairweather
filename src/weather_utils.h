@@ -27,6 +27,21 @@ QString formatWind(double kmh, int directionDeg, UnitSystem units);
 QString formatWindSpeed(double kmh, UnitSystem units);
 QString formatPressure(double hpa, UnitSystem units);
 QString formatPrecip(double mm, UnitSystem units);
+QString formatWaveHeight(double meters, UnitSystem units);
+QString usAqiCategory(double aqi);
+QString europeanAqiCategory(double aqi);
+QString geomagneticScaleForKp(double kp);
+
+// Regional provider routing
+AlertProviderId alertProviderForCountry(const QString& countryCode, const QString& country = {});
+QString alertProviderLabel(AlertProviderId id);
+RadarSource defaultRadarSourceForLocation(const Location& loc);
+
+// NASA GIBS WMTS helpers
+QString gibsSatelliteLayerForLongitude(double lon, QString* outSatName = nullptr);
+QStringList gibsTimeSlots(const QDateTime& utcNow, int count, int slotMinutes);
+QStringList gibsDateSlots(const QDateTime& utcNow, int count);
+QUrl gibsWmtsTileUrl(const QString& layer, const QString& timeStr, int z, int x, int y);
 
 // Astronomy
 MoonInfo calculateMoonInfo(const QDateTime& utcTime);
@@ -46,6 +61,7 @@ QString sanitizeRadarStationCode(const QString& code);
 bool isAllowedRainViewerHost(const QString& hostUrl);
 bool isAllowedRainViewerPath(const QString& path);
 bool isAllowedMediaUrl(const QUrl& url);
+bool isAllowedTileUrl(const QUrl& url);
 QString csvEscapeField(const QString& field);
 
 // Network reply size guard

@@ -64,11 +64,17 @@ void WeatherMapWidget::setCenter(double lat, double lon, int zoom) {
 }
 
 void WeatherMapWidget::setLocationMarker(double lat, double lon, const QString& label, bool isUS) {
+    setLocationMarker(lat, lon, label, isUS ? QStringLiteral("US") : QString());
+}
+
+void WeatherMapWidget::setLocationMarker(double lat, double lon, const QString& label, const QString& countryCode) {
     m_hasMarker = true;
     m_markerLat = lat;
     m_markerLon = lon;
     m_markerLabel = label;
-    m_markerIsUS = isUS;
+    m_markerCountryCode = countryCode.trimmed().toUpper();
+    m_markerIsUS = (m_markerCountryCode == "US");
+    emit radarFrameChanged(currentRadarFrameLabel());
     update();
 }
 
@@ -96,8 +102,28 @@ void WeatherMapWidget::setRadarVisible(bool visible) {
     update();
 }
 
+void WeatherMapWidget::setRadarSource(RadarSource source) {
+    m_radarSource = source;
+    if (effectiveRadarSource() != RadarSource::IemNexrad && m_loopTimer->isActive()) {
+        m_loopTimer->stop();
+        m_radarFrameIdx = m_iemFrames.size() - 1;
+    }
+    emit radarFrameChanged(currentRadarFrameLabel());
+    update();
+}
+
+RadarSource WeatherMapWidget::effectiveRadarSource() const {
+    if (m_radarSource != RadarSource::Auto) {
+        return m_radarSource;
+    }
+    if (m_markerCountryCode == "US") return RadarSource::IemNexrad;
+    if (m_markerCountryCode == "CA") return RadarSource::EcccWms;
+    if (m_markerCountryCode == "DE") return RadarSource::DwdWms;
+    return RadarSource::RainViewer;
+}
+
 void WeatherMapWidget::setRadarLoopPlaying(bool playing) {
-    if (playing && m_radarVisible && m_markerIsUS) {
+    if (playing && m_radarVisible && effectiveRadarSource() == RadarSource::IemNexrad) {
         m_loopTimer->start();
     } else {
         m_loopTimer->stop();
@@ -112,11 +138,46 @@ void WeatherMapWidget::setSatelliteVisible(bool visible) {
     update();
 }
 
+void WeatherMapWidget::setIrCloudsVisible(bool visible) {
+    m_irCloudsVisible = visible;
+    update();
+}
+
+void WeatherMapWidget::setIrCloudsConfig(const QString& layerName, const QString& satLabel, const QString& timeStr) {
+    m_irCloudsLayer = layerName;
+    m_irCloudsSatLabel = satLabel;
+    m_irCloudsTime = timeStr;
+    update();
+}
+
+void WeatherMapWidget::setMapOverlay(MapOverlayKind kind) {
+    m_mapOverlay = kind;
+    update();
+}
+
+void WeatherMapWidget::setGibsOverlayConfig(MapOverlayKind kind, const QString& layerName, const QString& timeStr) {
+    if (kind == MapOverlayKind::GibsPrecip) {
+        m_gibsPrecipLayer = layerName;
+        m_gibsPrecipTime = timeStr;
+    } else if (kind == MapOverlayKind::GibsSnow) {
+        m_gibsSnowLayer = layerName;
+        m_gibsSnowTime = timeStr;
+    }
+    update();
+}
+
+void WeatherMapWidget::setAuroraForecast(const AuroraForecast& forecast) {
+    m_auroraForecast = forecast;
+    update();
+}
+
 void WeatherMapWidget::setTrackerVisible(TrackerLayer layer, bool visible) {
     switch (layer) {
         case TrackerLayer::Hurricane: m_hurricaneVisible = visible; break;
         case TrackerLayer::SevereTornado: m_severeVisible = visible; break;
         case TrackerLayer::IceWinter: m_winterVisible = visible; break;
+        case TrackerLayer::AlertAreas: m_alertAreasVisible = visible; break;
+        case TrackerLayer::Hazards: m_hazardsVisible = visible; break;
     }
     update();
 }
@@ -126,6 +187,8 @@ void WeatherMapWidget::setTrackerFeatures(TrackerLayer layer, const QVector<MapO
         case TrackerLayer::Hurricane: m_hurricaneFeatures = features; break;
         case TrackerLayer::SevereTornado: m_severeFeatures = features; break;
         case TrackerLayer::IceWinter: m_winterFeatures = features; break;
+        case TrackerLayer::AlertAreas: m_alertAreaFeatures = features; break;
+        case TrackerLayer::Hazards: m_hazardFeatures = features; break;
     }
     update();
 }
@@ -142,12 +205,21 @@ void WeatherMapWidget::clearOverlayTileCaches() {
 }
 
 QString WeatherMapWidget::currentRadarFrameLabel() const {
-    if (!m_markerIsUS && m_rainViewer.valid) {
-        return "RainViewer Live";
+    switch (effectiveRadarSource()) {
+        case RadarSource::EcccWms:
+            return "ECCC Radar Live";
+        case RadarSource::DwdWms:
+            return "DWD Radar Live";
+        case RadarSource::RainViewer:
+            return m_rainViewer.valid ? "RainViewer Live" : "RainViewer (loading)";
+        case RadarSource::IemNexrad:
+        case RadarSource::Auto: {
+            static const char* labels[] = {"-50 min", "-40 min", "-30 min", "-20 min", "-10 min", "-5 min", "Live"};
+            int idx = qBound(0, m_radarFrameIdx, 6);
+            return QString("NEXRAD %1").arg(labels[idx]);
+        }
     }
-    static const char* labels[] = {"-50 min", "-40 min", "-30 min", "-20 min", "-10 min", "-5 min", "Live"};
-    int idx = qBound(0, m_radarFrameIdx, 6);
-    return QString("NEXRAD %1").arg(labels[idx]);
+    return "Live";
 }
 
 void WeatherMapWidget::advanceRadarFrame() {
@@ -190,6 +262,9 @@ QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& ur
     }
 
     if (!url.isValid() || url.scheme().compare("https", Qt::CaseInsensitive) != 0) {
+        return QPixmap();
+    }
+    if (!isAllowedTileUrl(url)) {
         return QPixmap();
     }
     if (m_inFlight.contains(cacheKey)) {
@@ -287,6 +362,14 @@ void WeatherMapWidget::drawTrackerLayer(QPainter& p, TrackerLayer layer) {
             if (!m_winterVisible) return;
             list = &m_winterFeatures;
             break;
+        case TrackerLayer::AlertAreas:
+            if (!m_alertAreasVisible) return;
+            list = &m_alertAreaFeatures;
+            break;
+        case TrackerLayer::Hazards:
+            if (!m_hazardsVisible) return;
+            list = &m_hazardFeatures;
+            break;
     }
     if (!list || list->isEmpty()) return;
 
@@ -347,6 +430,36 @@ void WeatherMapWidget::drawTrackerLayer(QPainter& p, TrackerLayer layer) {
     p.restore();
 }
 
+void WeatherMapWidget::drawAuroraOverlay(QPainter& p) {
+    if (m_mapOverlay != MapOverlayKind::AuroraOval || !m_auroraForecast.valid || m_auroraForecast.points.isEmpty()) {
+        return;
+    }
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(Qt::NoPen);
+
+    const QRectF bounds = rect().adjusted(-30, -30, 30, 30);
+    const double radius = qBound(4.0, 2.5 * std::pow(1.45, m_zoom - 3), 26.0);
+
+    for (const auto& pt : m_auroraForecast.points) {
+        if (pt.probability < 10) continue;
+        QPointF scr = lonLatToScreen(pt.lon, pt.lat);
+        if (!bounds.contains(scr)) continue;
+
+        QColor col;
+        if (pt.probability >= 50) {
+            col = QColor(180, 70, 245, qMin(165, 65 + pt.probability));
+        } else if (pt.probability >= 25) {
+            col = QColor(40, 225, 165, qMin(145, 45 + pt.probability * 2));
+        } else {
+            col = QColor(50, 215, 110, qMin(110, 30 + pt.probability * 3));
+        }
+        p.setBrush(col);
+        p.drawEllipse(scr, radius, radius);
+    }
+    p.restore();
+}
+
 void WeatherMapWidget::drawLocationMarker(QPainter& p) {
     if (!m_hasMarker) return;
     QPointF pos = lonLatToScreen(m_markerLon, m_markerLat);
@@ -380,12 +493,39 @@ void WeatherMapWidget::drawLocationMarker(QPainter& p) {
 
 void WeatherMapWidget::drawAttributionHud(QPainter& p) {
     QStringList sources;
-    sources << "© OpenStreetMap contributors";
+    sources << "© OpenStreetMap";
     if (m_radarVisible) {
-        sources << (m_markerIsUS ? "IEM NEXRAD" : "RainViewer");
+        switch (effectiveRadarSource()) {
+            case RadarSource::IemNexrad:
+            case RadarSource::Auto:
+                sources << "IEM NEXRAD";
+                break;
+            case RadarSource::EcccWms:
+                sources << "ECCC GeoMet";
+                break;
+            case RadarSource::DwdWms:
+                sources << "DWD Radar";
+                break;
+            case RadarSource::RainViewer:
+                sources << "RainViewer";
+                break;
+        }
     }
     if (m_satelliteVisible) {
         sources << "IEM GOES-East";
+    }
+    if (m_irCloudsVisible && !m_irCloudsTime.isEmpty()) {
+        sources << QString("NASA GIBS %1 IR").arg(m_irCloudsSatLabel.isEmpty() ? "Clouds" : m_irCloudsSatLabel);
+    }
+    if (m_mapOverlay == MapOverlayKind::GibsPrecip && !m_gibsPrecipTime.isEmpty()) {
+        sources << "NASA GIBS IMERG";
+    } else if (m_mapOverlay == MapOverlayKind::GibsSnow && !m_gibsSnowTime.isEmpty()) {
+        sources << "NASA GIBS Snow";
+    } else if (m_mapOverlay == MapOverlayKind::AuroraOval) {
+        sources << "NOAA SWPC Aurora";
+    }
+    if (m_hazardsVisible) {
+        sources << "NASA EONET / USGS";
     }
     if (m_hurricaneVisible || m_severeVisible || m_winterVisible) {
         sources << "NOAA NHC/SPC/WPC/NWS";
@@ -397,14 +537,14 @@ void WeatherMapWidget::drawAttributionHud(QPainter& p) {
     f.setPointSize(8);
     p.setFont(f);
     QFontMetrics fm(f);
-    int w = fm.horizontalAdvance(text) + 14;
+    int w = qMin(width() - 16, fm.horizontalAdvance(text) + 14);
     int h = fm.height() + 6;
     QRect bg(width() - w - 8, height() - h - 6, w, h);
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(15, 23, 36, 195));
     p.drawRoundedRect(bg, 4, 4);
     p.setPen(QColor(235, 242, 252));
-    p.drawText(bg, Qt::AlignCenter, text);
+    p.drawText(bg.adjusted(5, 0, -5, 0), Qt::AlignCenter, fm.elidedText(text, Qt::ElideRight, w - 10));
     p.restore();
 }
 
@@ -417,7 +557,18 @@ void WeatherMapWidget::paintEvent(QPaintEvent*) {
         return QUrl(QString("https://tile.openstreetmap.org/%1/%2/%3.png").arg(z).arg(x).arg(y));
     });
 
-    // 2. GOES-East Satellite Tiles (IEM Web Mercator)
+    // 2a. NASA GIBS Infrared Clouds (rendered beneath radar)
+    if (m_irCloudsVisible && !m_irCloudsLayer.isEmpty() && !m_irCloudsTime.isEmpty()) {
+        int irZoom = qMin(m_zoom, 6);
+        QString layer = m_irCloudsLayer;
+        QString timeStr = m_irCloudsTime;
+        drawTileLayer(p, "gibs_ir_" + layer + "_" + timeStr, irZoom, 0.48, false,
+                      [layer, timeStr](int z, int x, int y) {
+                          return gibsWmtsTileUrl(layer, timeStr, z, x, y);
+                      });
+    }
+
+    // 2b. GOES-East Visible Satellite Tiles (IEM Web Mercator)
     if (m_satelliteVisible) {
         int satZoom = qMin(m_zoom, 8);
         drawTileLayer(p, "iem_goes", satZoom, 0.55, false, [](int z, int x, int y) {
@@ -426,19 +577,62 @@ void WeatherMapWidget::paintEvent(QPaintEvent*) {
         });
     }
 
-    // 3. Live Radar Overlay (IEM NEXRAD for US, RainViewer for outside US)
+    // 2c. Global GIBS Overlays (Precipitation / Snow Cover)
+    if (m_mapOverlay == MapOverlayKind::GibsPrecip && !m_gibsPrecipTime.isEmpty()) {
+        int gZoom = qMin(m_zoom, 6);
+        QString layer = m_gibsPrecipLayer;
+        QString timeStr = m_gibsPrecipTime;
+        drawTileLayer(p, "gibs_precip_" + timeStr, gZoom, 0.55, false,
+                      [layer, timeStr](int z, int x, int y) {
+                          return gibsWmtsTileUrl(layer, timeStr, z, x, y);
+                      });
+    } else if (m_mapOverlay == MapOverlayKind::GibsSnow && !m_gibsSnowTime.isEmpty()) {
+        int gZoom = qMin(m_zoom, 6);
+        QString layer = m_gibsSnowLayer;
+        QString timeStr = m_gibsSnowTime;
+        drawTileLayer(p, "gibs_snow_" + timeStr, gZoom, 0.55, false,
+                      [layer, timeStr](int z, int x, int y) {
+                          return gibsWmtsTileUrl(layer, timeStr, z, x, y);
+                      });
+    }
+
+    // 3. Live Radar Overlay (US IEM NEXRAD / CA ECCC GeoMet WMS / DE DWD WMS / Global RainViewer)
     if (m_radarVisible) {
-        if (m_markerIsUS) {
+        const RadarSource src = effectiveRadarSource();
+        if (src == RadarSource::IemNexrad) {
             QString frame = m_iemFrames.value(m_radarFrameIdx, "nexrad-n0q-900913");
             int radZoom = qMin(m_zoom, 10);
             drawTileLayer(p, frame, radZoom, 0.72, false, [frame](int z, int x, int y) {
                 return QUrl(QString("https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/%1/%2/%3/%4.png")
                                 .arg(frame).arg(z).arg(x).arg(y));
             });
+        } else if (src == RadarSource::EcccWms) {
+            int radZoom = qMin(m_zoom, 10);
+            drawTileLayer(p, "eccc_wms", radZoom, 0.68, false, [](int z, int x, int y) {
+                WebMercatorBbox b = tileToWebMercatorBbox(z, x, y);
+                return QUrl(QString("https://geo.weather.gc.ca/geomet?service=WMS&version=1.3.0&request=GetMap"
+                                    "&layers=RADAR_1KM_RRAI&styles=&format=image/png&transparent=true"
+                                    "&crs=EPSG:3857&width=256&height=256&bbox=%1,%2,%3,%4")
+                                .arg(b.minX, 0, 'f', 3)
+                                .arg(b.minY, 0, 'f', 3)
+                                .arg(b.maxX, 0, 'f', 3)
+                                .arg(b.maxY, 0, 'f', 3));
+            });
+        } else if (src == RadarSource::DwdWms) {
+            int radZoom = qMin(m_zoom, 10);
+            drawTileLayer(p, "dwd_wms", radZoom, 0.68, false, [](int z, int x, int y) {
+                WebMercatorBbox b = tileToWebMercatorBbox(z, x, y);
+                return QUrl(QString("https://maps.dwd.de/geoserver/dwd/wms?service=WMS&version=1.3.0&request=GetMap"
+                                    "&layers=dwd:Niederschlagsradar&styles=&format=image/png&transparent=true"
+                                    "&crs=EPSG:3857&width=256&height=256&bbox=%1,%2,%3,%4")
+                                .arg(b.minX, 0, 'f', 3)
+                                .arg(b.minY, 0, 'f', 3)
+                                .arg(b.maxX, 0, 'f', 3)
+                                .arg(b.maxY, 0, 'f', 3));
+            });
         } else if (m_rainViewer.valid &&
                    isAllowedRainViewerHost(m_rainViewer.host) &&
                    isAllowedRainViewerPath(m_rainViewer.latestRadarPath)) {
-            // RainViewer free tiles have a zoom cap (z <= 7)
             int rvZoom = qMin(m_zoom, 7);
             QString host = m_rainViewer.host;
             QString path = m_rainViewer.latestRadarPath;
@@ -449,12 +643,17 @@ void WeatherMapWidget::paintEvent(QPaintEvent*) {
         }
     }
 
-    // 4. Tracker Vector Layers (order: Winter -> Severe -> Hurricanes on top)
+    // 4. Aurora Oval Overlay (NOAA SWPC OVATION Prime)
+    drawAuroraOverlay(p);
+
+    // 5. Tracker & Alert Vector Layers (order: Alert Areas -> Winter -> Severe -> Hurricanes -> Hazards on top)
+    drawTrackerLayer(p, TrackerLayer::AlertAreas);
     drawTrackerLayer(p, TrackerLayer::IceWinter);
     drawTrackerLayer(p, TrackerLayer::SevereTornado);
     drawTrackerLayer(p, TrackerLayer::Hurricane);
+    drawTrackerLayer(p, TrackerLayer::Hazards);
 
-    // 5. Location Marker & Attribution HUD
+    // 6. Location Marker & Attribution HUD
     drawLocationMarker(p);
     drawAttributionHud(p);
 }
@@ -502,9 +701,13 @@ void WeatherMapWidget::mouseReleaseEvent(QMouseEvent* event) {
             }
             return false;
         };
-        if (!hitList(m_hurricaneFeatures, m_hurricaneVisible)) {
-            if (!hitList(m_severeFeatures, m_severeVisible)) {
-                hitList(m_winterFeatures, m_winterVisible);
+        if (!hitList(m_hazardFeatures, m_hazardsVisible)) {
+            if (!hitList(m_hurricaneFeatures, m_hurricaneVisible)) {
+                if (!hitList(m_severeFeatures, m_severeVisible)) {
+                    if (!hitList(m_winterFeatures, m_winterVisible)) {
+                        hitList(m_alertAreaFeatures, m_alertAreasVisible);
+                    }
+                }
             }
         }
     }
