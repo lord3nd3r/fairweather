@@ -656,6 +656,55 @@ private slots:
         QCOMPARE(fw::geomagneticScaleForKp(2.0), QString("Quiet (G0)"));
     }
 
+    void testSwpcKpIndexObjectFormat() {
+        // Current NOAA SWPC format: array of objects with numeric Kp.
+        const QByteArray kpObjects = R"([
+            {"time_tag":"2026-12-20T09:00:00","Kp":0.33,"a_running":2,"station_count":7},
+            {"time_tag":"2026-12-20T12:00:00","Kp":0.67,"a_running":3,"station_count":7},
+            {"time_tag":"2026-12-20T15:00:00","Kp":1.00,"a_running":4,"station_count":7},
+            {"time_tag":"2026-12-20T18:00:00","Kp":1.33,"a_running":5,"station_count":7},
+            {"time_tag":"2026-12-20T21:00:00","Kp":3.00,"a_running":15,"station_count":7}
+        ])";
+        fw::SpaceWeatherSummary sw;
+        QVERIFY(fw::WeatherClient::parseSwpcKpIndex(kpObjects, sw));
+        QVERIFY(sw.valid);
+        QVERIFY(qAbs(sw.kpIndex - 3.00) < 0.001);
+        QCOMPARE(sw.observedUtc, QString("2026-12-20T21:00:00"));
+        QCOMPARE(sw.geomagneticScale, QString("Unsettled (G0)"));
+
+        // Alternate key names and numeric strings; skip trailing invalid rows.
+        const QByteArray kpAlt = R"([
+            {"time_tag":"2026-12-20T15:00:00","kp_index":"6.00"},
+            {"time_tag":"2026-12-20T18:00:00","kp":"7.33"},
+            {"time_tag":"2026-12-20T21:00:00","Kp":null}
+        ])";
+        fw::SpaceWeatherSummary swAlt;
+        QVERIFY(fw::WeatherClient::parseSwpcKpIndex(kpAlt, swAlt));
+        QVERIFY(qAbs(swAlt.kpIndex - 7.33) < 0.001);
+        QCOMPARE(swAlt.observedUtc, QString("2026-12-20T18:00:00"));
+        QCOMPARE(swAlt.geomagneticScale, fw::geomagneticScaleForKp(7.33));
+
+        // Single object entry (no header row to skip).
+        fw::SpaceWeatherSummary swOne;
+        QVERIFY(fw::WeatherClient::parseSwpcKpIndex(R"([{"time_tag":"2026-12-20T00:00:00","Kp":5.67}])", swOne));
+        QVERIFY(qAbs(swOne.kpIndex - 5.67) < 0.001);
+        QCOMPARE(swOne.geomagneticScale, QString("G1 Minor Storm"));
+
+        // No usable rows.
+        fw::SpaceWeatherSummary swNone;
+        QVERIFY(!fw::WeatherClient::parseSwpcKpIndex(R"([])", swNone));
+        QVERIFY(!fw::WeatherClient::parseSwpcKpIndex(R"([{"time_tag":"2026-12-20T00:00:00","Kp":"n/a"}])", swNone));
+        QVERIFY(!fw::WeatherClient::parseSwpcKpIndex(R"({"Kp":3})", swNone));
+
+        // Legacy array-of-arrays format with numeric (non-string) Kp still works.
+        fw::SpaceWeatherSummary swLegacy;
+        QVERIFY(fw::WeatherClient::parseSwpcKpIndex(
+            R"([["time_tag","Kp","a_running","station_count"],["2026-12-20 15:00:00.000",2.33,9,8],["2026-12-20 18:00:00.000",4.0,27,8]])",
+            swLegacy));
+        QVERIFY(qAbs(swLegacy.kpIndex - 4.0) < 0.001);
+        QCOMPARE(swLegacy.observedUtc, QString("2026-12-20 18:00:00.000"));
+    }
+
     void testAuroraAndHazardsParsers() {
         const QByteArray auroraJson = R"({
             "Observation Time": "2026-12-20T18:00:00Z",

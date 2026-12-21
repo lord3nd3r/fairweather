@@ -977,23 +977,56 @@ bool WeatherClient::parseNasaInsightMars(const QByteArray& jsonData, MarsWeather
     return true;
 }
 
+namespace {
+// Reads a Kp value that may be a JSON number or a numeric string.
+bool readKpValue(const QJsonValue& v, double& outKp) {
+    bool ok = false;
+    double kp = 0.0;
+    if (v.isDouble()) {
+        kp = v.toDouble();
+        ok = true;
+    } else if (v.isString()) {
+        kp = v.toString().trimmed().toDouble(&ok);
+    }
+    if (!ok || !std::isfinite(kp)) return false;
+    outKp = kp;
+    return true;
+}
+} // namespace
+
 bool WeatherClient::parseSwpcKpIndex(const QByteArray& jsonData, SpaceWeatherSummary& outSpace) {
     QJsonDocument doc = QJsonDocument::fromJson(jsonData);
     if (!doc.isArray()) return false;
     QJsonArray rows = doc.array();
-    // Row 0 is header ["time_tag", "Kp", "a_running", "station_count"]; take latest valid numeric row from end
-    for (int i = rows.size() - 1; i >= 1; --i) {
-        QJsonArray row = rows[i].toArray();
-        if (row.size() < 2) continue;
+    // Current NOAA SWPC format: array of objects
+    //   [{"time_tag":"2026-12-20T21:00:00","Kp":3.00,"a_running":15,"station_count":7}, ...]
+    // Legacy format: array of arrays with a header row
+    //   [["time_tag", "Kp", "a_running", "station_count"], [...], ...]
+    // Take the latest valid numeric row from the end.
+    for (int i = static_cast<int>(rows.size()) - 1; i >= 0; --i) {
+        const QJsonValue entry = rows[i];
+        QString timeTag;
+        double kp = 0.0;
         bool ok = false;
-        double kp = row[1].toString().toDouble(&ok);
-        if (!ok && row[1].isDouble()) {
-            kp = row[1].toDouble();
-            ok = true;
+        if (entry.isObject()) {
+            const QJsonObject obj = entry.toObject();
+            timeTag = obj.value("time_tag").toString();
+            for (const char* key : {"Kp", "kp_index", "kp", "KP"}) {
+                if (obj.contains(QLatin1String(key)) && readKpValue(obj.value(QLatin1String(key)), kp)) {
+                    ok = true;
+                    break;
+                }
+            }
+        } else if (entry.isArray() && i >= 1) {
+            const QJsonArray row = entry.toArray();
+            if (row.size() >= 2) {
+                timeTag = row[0].toString();
+                ok = readKpValue(row[1], kp);
+            }
         }
-        if (!ok || !std::isfinite(kp)) continue;
+        if (!ok) continue;
         outSpace.valid = true;
-        outSpace.observedUtc = row[0].toString();
+        outSpace.observedUtc = timeTag;
         outSpace.kpIndex = kp;
         outSpace.geomagneticScale = geomagneticScaleForKp(kp);
         return true;
