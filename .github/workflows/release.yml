@@ -284,7 +284,7 @@ jobs:
           APKSIGNER="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           if [[ "${{ steps.signing.outputs.persistent }}" == "true" ]]; then
-            APK_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1 | tr 'A-F' 'a-f')"
+            APK_CERT="$("$APKSIGNER" verify --print-certs "$APK" | sed -nE 's/^((Signer #1)|V[0-9.]+ Signer): certificate SHA-256 digest: //p' | head -n 1 | tr 'A-F' 'a-f')"
             KS_CERT="$(keytool -list -v -keystore "$ANDROID_KEYSTORE_PATH" -alias "$ANDROID_KEY_ALIAS" -storepass:env ANDROID_KEYSTORE_PASSWORD | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | tr -d ':' | tr 'A-F' 'a-f')"
             echo "APK signer certificate SHA-256: $APK_CERT"
             echo "Keystore certificate SHA-256:   $KS_CERT"
