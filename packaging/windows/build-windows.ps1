@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.2.3",
+    [string]$Version = "1.2.4",
     [string]$BuildDir = "build-win"
 )
 
@@ -22,6 +22,7 @@ New-Item -ItemType Directory -Path $DistDir | Out-Null
 Copy-Item (Join-Path $BuildDir "fairweather.exe") $DistDir
 Copy-Item "README.md" $DistDir
 Copy-Item "LICENSE" $DistDir
+Copy-Item "android/app/src/main/assets/BZIP2-LICENSE.txt" $DistDir
 
 windeployqt --release --no-translations (Join-Path $DistDir "fairweather.exe")
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed with exit code $LASTEXITCODE" }

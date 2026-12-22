@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/build"
-VERSION="1.2.3"
+VERSION="1.2.4"
 ARCH="$(dpkg --print-architecture)"
 PKG_NAME="fairweather"
 STAGE_DIR="$BUILD_DIR/deb-stage"
@@ -37,7 +37,7 @@ Section: utils
 Priority: optional
 Architecture: ${ARCH}
 Installed-Size: ${INSTALLED_SIZE}
-Depends: libqt6core6t64 | libqt6core6, libqt6gui6t64 | libqt6gui6, libqt6widgets6t64 | libqt6widgets6, libqt6network6t64 | libqt6network6
+Depends: libbz2-1.0, libqt6concurrent6t64 | libqt6concurrent6, libqt6core6t64 | libqt6core6, libqt6gui6t64 | libqt6gui6, libqt6widgets6t64 | libqt6widgets6, libqt6network6t64 | libqt6network6
 Recommends: libnotify-bin
 Maintainer: Kristopher Craig <lord3nd3r@gmail.com>
 Description: Native Linux desktop weather client

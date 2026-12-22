@@ -2,9 +2,17 @@
 
 [![Donate - Cash App](https://img.shields.io/badge/Donate-Cash%20App-00d632?style=for-the-badge&logo=cashapp&logoColor=white)](https://3nd3r.net/cashapp) [![Donate - Venmo](https://img.shields.io/badge/Donate-Venmo-008cff?style=for-the-badge&logo=venmo&logoColor=white)](https://3nd3r.net/venmo) [![Donate - BTC](https://img.shields.io/badge/Donate-BTC-f7931a?style=for-the-badge&logo=bitcoin&logoColor=white)](https://3nd3r.net/btc)
 
-Fairweather (v1.2.3) is a native cross-platform desktop weather application built with C++17 and Qt 6 for **Linux**, **macOS**, and **Windows**. It uses original code, original procedural vector icons, and free public weather data sources requiring no API key.
+Fairweather (v1.2.4) is a native cross-platform desktop weather application built with C++17 and Qt 6 for **Linux**, **macOS**, and **Windows**. It uses original code, original procedural vector icons, and free public weather data sources requiring no API key.
 
-**[Download Fairweather v1.2.3 from GitHub Releases](https://github.com/lord3nd3r/fairweather/releases/tag/v1.2.3)**, with packages for Linux, Windows, and macOS, plus the Android APK.
+**[Download the latest published Fairweather build from GitHub Releases](https://github.com/lord3nd3r/fairweather/releases/latest)**, with packages for Linux, Windows, and macOS, plus the Android APK.
+
+## Radar in 1.2.4
+
+- Use **Radar** for broad coverage. Choose **Local HD** near a US station to see the lowest available sweep from the closest NEXRAD site within 245 km. Switch between reflectivity, radial velocity, correlation coefficient and differential reflectivity. The timeline covers up to two hours of completed [NOAA Level II scans](https://registry.opendata.aws/noaa-nexrad/). Scans can lag and use several megabytes per frame. Check the observation age and use the mosaic if a site is unavailable.
+- **Futurecast** shows six hourly precipitation-rate forecasts from [Environment and Climate Change Canada](https://geo.weather.gc.ca/geomet), starting at the next whole UTC hour. The 15 km model grid gives a regional outlook. Use observed radar for current storm detail.
+- Adjust playback, opacity and basemap. Local HD includes palette, smoothing and weak-return controls. NASA IMERG is a coarse satellite estimate. Stacking it with radar requires opting in.
+
+The [iPhone and iPad preview](docs/BUILDING.md#ios-preview) includes weather, location search, favorites, US alerts and the mobile radar.
 
 See the [changelog](CHANGELOG.md) for what changed in each release.
 

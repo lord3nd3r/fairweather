@@ -1,3 +1,4 @@
+#include "level2.h"
 #include "map_types.h"
 #include "settings_manager.h"
 #include "tracker_client.h"
@@ -19,6 +20,25 @@ class FairweatherTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void testLocalRadar() {
+        const auto *site = radar::nearest(30.245, -85.65);
+        QVERIFY(site);
+        QCOMPARE(QByteArray(site->id), QByteArray("KEVX"));
+        QVERIFY(!radar::nearest(0, 0));
+        QFile file(QFINDTESTDATA("data/scan.bin"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto data = file.readAll();
+        const auto *bytes = reinterpret_cast<const uint8_t*>(data.constData());
+        for (int i = 0; i < 4; ++i) {
+            const auto image = radar::render(bytes, data.size(), *site, radar::Product(i), false, false, false);
+            QCOMPARE(int(image.indices.size()), radar::side * radar::side);
+            QVERIFY(image.indices[(radar::side + 1) * radar::side / 2]);
+            QVERIFY(!image.indices.front());
+        }
+        QVERIFY(radar::render(bytes, data.size()-1, *site, radar::Reflectivity, false, false, false).indices.empty());
+        QVERIFY(radar::render(bytes, data.size(), *radar::lookup("KTLH"), radar::Reflectivity, false, false, false).indices.empty());
+    }
+
     void testVersionLabels() {
         QCOMPARE(QString::fromLatin1(fw::kAppVersion), QString(FAIRWEATHER_PROJECT_VERSION));
         QCOMPARE(fw::appVersionLabel(), QString("v") + QString::fromLatin1(fw::kAppVersion));

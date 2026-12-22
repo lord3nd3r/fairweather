@@ -1,5 +1,6 @@
 """Offline tests for the actual Android map page. Run with Python Playwright and Chrome."""
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from shutil import which
 from urllib.parse import urlsplit
@@ -18,12 +19,22 @@ def respond(route):
     url = urlsplit(route.request.url)
     counts[url.hostname] += 1
     if url.hostname == "appassets.androidplatform.net":
+        if url.path == "/station":
+            return route.fulfill(json=["KEVX", 30565030, -85921660])
+        if url.path.startswith("/volume/"):
+            return route.fulfill(body=tile, content_type="image/png")
         return route.fulfill(path=assets / url.path.removeprefix("/assets/"))
     if url.hostname == "api.rainviewer.com" and mode != "offline":
         past = [] if mode == "empty" else [
             {"time": i * 600, "path": f"/v2/radar/{i}"} for i in range(1, 5)
         ]
         return route.fulfill(json={"radar": {"past": past}}, headers={"Access-Control-Allow-Origin": "*"})
+    if url.hostname == "unidata-nexrad-level2.s3.amazonaws.com":
+        now = datetime.now(timezone.utc)
+        keys = "".join((now - timedelta(minutes=i)).strftime(
+            "<Key>%Y/%m/%d/KEVX/KEVX%Y%m%d_%H%M%S_V06</Key>") for i in (130, 45, 5))
+        return route.fulfill(body="<ListBucketResult>" + keys + "</ListBucketResult>",
+                             content_type="application/xml", headers={"Access-Control-Allow-Origin": "*"})
     if url.hostname == "api.weather.gov":
         zone = "https://api.weather.gov/zones/forecast/WAZ001"
         if route.request.url == zone:
@@ -72,6 +83,26 @@ with sync_playwright() as playwright:
     page.wait_for_selector(".leaflet-overlay-pane path")
     page.evaluate("loadAlertsOverlay()")
     assert counts["api.weather.gov"] == 2
+    page.evaluate("fwSetLocation(30.25,-85.65,'Lynn Haven','US')")
+    page.click("[data-mode=local]")
+    page.wait_for_function("last.label.startsWith('KEVX · REF')")
+    assert page.locator("#seek").get_attribute("max") == "1"
+    page.click("#prev")
+    page.wait_for_function("last.index === 0 && last.label.startsWith('KEVX')")
+    page.click("#layers")
+    page.check("[data-overlay=gibsImerg]")
+    assert not page.is_checked("[data-overlay=radar]")
+    page.click("#done")
+    page.click("[data-mode=future]")
+    page.wait_for_function("last.label.startsWith('Forecast')")
+    assert not page.is_checked("[data-overlay=gibsImerg]")
+    assert counts["geo.weather.gc.ca"] > 0
+    page.locator("#seek").evaluate("s=>{s.value=5;s.dispatchEvent(new Event('input'))}")
+    page.wait_for_function("last.index === 5 && last.label.startsWith('Forecast')")
+    page.set_viewport_size({"width": 700, "height": 320})
+    page.click("[data-mode=local]")
+    page.click("[data-mode=radar]")
+    page.wait_for_function("last.label.startsWith('RainViewer')")
     assert not errors, errors
     browser.close()
 print("Radar smoke tests passed")

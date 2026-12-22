@@ -56,6 +56,76 @@
 </head>
 <body>
 <div id="map"></div>
+<style>
+  :root { color-scheme:dark; --accent:#68ddfa; --panel:rgba(11,23,39,.96); }
+  .panel { position:fixed; left:10px; right:10px; max-width:560px; margin:auto; z-index:1100;
+    color:#eff7ff; background:var(--panel); border:1px solid #395069; box-shadow:0 3px 15px #0004;
+    border-radius:16px; padding:5px; font-size:13px; font-variant-numeric:tabular-nums }
+  #modes { top:10px; display:flex; gap:2px }
+  button, select { border:0; color:inherit; background:#22354c; font:inherit; font-weight:600;
+    padding:0 9px; border-radius:10px; min-height:40px; touch-action:manipulation }
+  #modes button { flex:1; padding:0 3px; background:none; white-space:nowrap }
+  #modes button[aria-pressed=true], #play { background:var(--accent); color:#0b2339 }
+  button:disabled { opacity:.42 }
+  input { accent-color:var(--accent); margin:0 }
+  input[type=range] { min-width:0; height:32px; flex:1 }
+  #settings { top:68px; bottom:auto; max-height:calc(100% - 100px); overflow:auto; z-index:1200; padding:6px 16px }
+  #settings label, .row { display:flex; align-items:center; justify-content:space-between; gap:9px; min-height:43px }
+  #settings label { border-bottom:1px solid #2a3b50; font-size:14px }
+  #settings input[type=checkbox] { width:20px; height:20px }
+  #timeline { bottom:10px; padding:7px 12px }
+  #status { font-weight:600; padding:2px 0; line-height:18px }
+  #controls { display:flex; align-items:center; gap:5px }
+  #controls button { min-width:36px; padding:0 5px }
+  #scale { height:6px; margin-top:5px; border-radius:4px }
+  #ticks { display:flex; justify-content:space-between; font-size:11px; margin:3px 0; color:#cee0f3 }
+  .leaflet-bottom { bottom:136px !important }
+  #center { position:fixed; right:12px; bottom:160px; z-index:1050; font-size:24px; width:44px; box-shadow:0 2px 6px #0004 }
+  @media(max-height:390px) {
+    #center { right:10px; bottom:auto; top:70px }
+    #timeline { padding:3px 9px; bottom:2px }
+    #modes { top:2px }
+    #settings { top:54px; max-height:calc(100% - 72px) }
+    .leaflet-bottom { bottom:112px !important }
+  }
+</style>
+<nav class="panel" id="modes" aria-label="Radar view">
+  <button data-mode="radar" aria-pressed="true">Radar</button>
+  <button data-mode="local">Local HD</button>
+  <button data-mode="future">Futurecast</button>
+  <button id="layers" aria-expanded="false">Layers</button>
+</nav>
+<section class="panel" id="settings" hidden>
+  <div class="row"><strong>Radar settings</strong><button id="done">Done</button></div>
+  <label>Radar source<select id="source"><option value="auto">Auto</option><option value="iem">US mosaic</option><option value="rv">RainViewer</option></select></label>
+  <label>Opacity<input id="opacity" type="range" min="10" max="100" value="82"></label>
+  <label>Local HD product<select id="product"><option>Reflectivity</option><option>Velocity</option><option>Correlation</option><option>Differential (ZDR)</option></select></label>
+  <label>HD reflectivity palette<select id="palette"><option>Classic</option><option>Vivid</option></select></label>
+  <label>Smooth HD data<input id="smooth" type="checkbox"></label>
+  <label>Hide HD echoes below 10 dBZ<input id="filter" type="checkbox"></label>
+  <label>Allow radar with IMERG<input id="combine" type="checkbox"></label>
+  <label>Show radar or forecast<input data-overlay="radar" type="checkbox" checked></label>
+  <label>US alerts<input data-overlay="alerts" type="checkbox"></label>
+  <label>Infrared clouds<input data-overlay="gibsIr" type="checkbox"></label>
+  <label>NASA IMERG precipitation<input data-overlay="gibsImerg" type="checkbox"></label>
+  <label>Snow cover<input data-overlay="gibsSnow" type="checkbox"></label>
+  <label>Aurora<input data-overlay="aurora" type="checkbox"></label>
+  <label>Hazards<input data-overlay="hazards" type="checkbox"></label>
+  <p>Local HD downloads US Level II scans on demand. Playing a full loop can use over 100 MB. Velocity is radial, green toward and red away. Forecasts are hourly model estimates.</p>
+</section>
+<button id="center" aria-label="Recenter on selected city">◎</button>
+<section class="panel" id="timeline">
+  <div id="status" role="status">Loading radar…</div>
+  <div id="scale"></div><div id="ticks"></div>
+  <div id="controls">
+    <button id="play" aria-label="Play">▶</button>
+    <button id="prev" aria-label="Previous frame">‹</button>
+    <input type="range" id="seek" min="0" max="0" value="0" aria-label="Frame">
+    <button id="next" aria-label="Next frame">›</button>
+    <button id="speed" aria-label="Playback speed">1×</button>
+  </div>
+</section>
+
 <script>
   const params = new URLSearchParams(window.location.search);
   function coordinate(key, limit, fallback) {
@@ -195,167 +265,225 @@
     return countryCode === "US" || (!countryCode && inUsRadarBounds(centerLat, centerLon));
   }
 
-  let radarSource = "rainviewer";
-  let radarEnabled = true;
-  let playing = false;
-  let playTimer = null;
-  let frameIndex = 0;
-  let frames = [];
-  let activeLayer = null;
-  let radarStatus = "Loading radar…";
-  let tileTimer = null;
-  let pendingManifest = null;
-
-  function formatFrameTime(unixSec) {
-    const d = new Date(unixSec * 1000);
-    return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  }
+  const el = id => document.getElementById(id);
+  let mode = "radar", radarSource = "rainviewer";
+  let radarEnabled = true, playing = false, frameIndex = 0;
+  let frames = [], activeLayer = null, previousLayer = null;
+  let playTimer, tileTimer, pendingManifest, scrubTimer;
+  let radarStatus = "Loading radar…", ready = false, speed = 1;
+  const options = () => el("product").selectedIndex + 4*el("palette").selectedIndex +
+    8*Number(el("smooth").checked) + 16*Number(el("filter").checked);
+  const opacity = () => Number(el("opacity").value)/100;
+  const timeLabel = ms => new Date(ms).toISOString().slice(11,16) + " UTC";
+  const legends = [
+    ["#8089a8,#39cafa,#0877fa,#0044bc,#00da52,#00a439,#00762e,#ffea00,#ffb800,#ff7800,#ff2828,#c70000,#990000,#ff43e1,#b262ff,#fff", "-5 10 25 40 55 70dBZ"],
+    ["#93edff,#00ee9a,#009a52,#545768,#b42032,#ff5140,#ffdd85", "−30 −20 −10 0 +10 +20 +30m/s"],
+    ["#445ac5,#25bcee,#1bb67a,#e1de35,#ff822c,#f02d4c,#f3adff", "≤.70 .75 .80 .85 .90 .95 1ρ"],
+    ["#7548cf,#288ada,#9ba4ad,#1db986,#bedd39,#ffb724,#df421e", "−4 −2 0 2 4 6 8dB"],
+    ["#00007e,#0000e5,#0081ff,#23f7db,#a0fa59,#ffef00,#ff6700,#ed0000,#7e0000", ".01 .05 .1 .5 1 5 10 20 50mm/h"],
+    ["#354576,#4585cd,#56c8ff,#40eee2,#16e893,#07b059,#609c23,#f4ed35,#ffbd28,#ff7b25,#f53022,#cb0035,#fc38a0,#b571ff,#72e0ff,#fff","-5 10 25 40 55 70dBZ"]
+  ];
 
   function reportStatus() {
-    notifyHost("radar_status", {
-      label: radarEnabled ? radarStatus : "Radar off",
-      count: radarEnabled ? frames.length : 0,
-      index: frameIndex, playing, source: radarSource
-    });
+    const f = frames[frameIndex];
+    const label = radarEnabled ? radarStatus : "Radar off";
+    el("status").textContent = label + (ready && f && f.observed ?
+      " · " + Math.max(0,Math.floor((Date.now()-f.observed)/60000)) + "m ago" : "");
+    el("play").textContent = playing ? "Ⅱ" : "▶";
+    el("play").setAttribute("aria-label", playing ? "Pause" : "Play");
+    for (const id of ["play","next","prev","seek"]) el(id).disabled = frames.length<2 || !radarEnabled;
+    el("seek").max = Math.max(0,frames.length-1);
+    el("seek").value = frameIndex;
+    const product = options()&3;
+    const legend = legends[mode==="future" ? 4 : mode==="local" ? (product===0 && (options()&4) ? 5 : product) : 0];
+    el("scale").style.background = "linear-gradient(to right," + legend[0] + ")";
+    el("ticks").innerHTML = legend[1].split(" ").map(t=>"<span>"+t+"</span>").join("");
+    el("scale").hidden = el("ticks").hidden = !radarEnabled || mode==="radar";
+    el("ticks").style.display = el("ticks").hidden ? "none" : "flex";
+    notifyHost("radar_status",{label,count:radarEnabled?frames.length:0,index:frameIndex,playing,source:radarSource});
   }
 
-  function detachFrame() {
+  function detachFrame(keep=false) {
     clearTimeout(tileTimer);
-    const previous = activeLayer;
+    const old = activeLayer;
     activeLayer = null;
-    if (previous) map.removeLayer(previous);
+    if (previousLayer) map.removeLayer(previousLayer);
+    previousLayer = keep && ready ? old : null;
+    if (old && !previousLayer) map.removeLayer(old);
+    ready = false;
   }
 
-  function radarFailed() {
+  function mosaic() {
+    radarSource="nexrad";
+    const stamp=Date.now();
+    frames=IEM_FRAMES.map(f=>({
+      label:f.label,
+      url:"https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/"+f.layer+"/{z}/{x}/{y}.png?t="+stamp
+    }));
+    showFrame(frames.length-1);
+  }
+
+  function radarFailed(message) {
     stopPlayback();
     detachFrame();
-    frameIndex = 0;
-    frames = [];
-    if (radarSource === "rainviewer" && canUseNexrad()) {
-      radarSource = "nexrad";
-      const stamp = Date.now();
-      frames = IEM_FRAMES.map(f => ({
-        label: f.label,
-        url: "https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/" + f.layer + "/{z}/{x}/{y}.png?t=" + stamp
-      }));
-      showFrame(frames.length - 1);
-    } else {
-      radarStatus = "Radar unavailable";
-      reportStatus();
+    frames=[]; frameIndex=0;
+    if (radarSource==="rainviewer" && el("source").value==="auto" && canUseNexrad()) return mosaic();
+    radarStatus=message || (mode==="local" ? "HD scan unavailable · try Radar" :
+      mode==="future" ? "Forecast unavailable" : "Radar unavailable");
+    reportStatus();
+  }
+
+  async function localFrames(signal) {
+    const site=await (await fetch("/station?lat="+centerLat+"&lon="+centerLon,{signal})).json();
+    if (!site) throw new Error("No US radar within 245 km");
+    const [id,y,x]=site, lat=y/1e6, lon=x/1e6;
+    const width=256000/6371000/Math.cos(lat*Math.PI/180);
+    const mid=Math.asinh(Math.tan(lat*Math.PI/180));
+    const bounds=[[-1, -1],[1, 1]].map(([a,b])=>[
+      Math.atan(Math.sinh(mid+a*width))*180/Math.PI,lon+b*width*180/Math.PI]);
+    const now=Date.now(), start=now-7200000;
+    const date=t=>new Date(t).toISOString().slice(0,10).replace(/-/g,"/");
+    const scans=[];
+    for (const day of new Set([date(start),date(now)])) {
+      const prefix=day+"/"+id+"/";
+      const response=await fetch("https://unidata-nexrad-level2.s3.amazonaws.com/?list-type=2&prefix="+prefix,
+        {signal,cache:"no-store"});
+      if (!response.ok) throw new Error("Scan list unavailable");
+      const xml=new DOMParser().parseFromString(await response.text(),"application/xml");
+      for (const node of Array.from(xml.getElementsByTagName("Key"))) {
+        const key=node.textContent;
+        if (!key.startsWith(prefix+id)) continue;
+        const m=key.slice(prefix.length+4).match(/^(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)_V06$/);
+        if (!m) continue;
+        const t=Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5],+m[6]);
+        if (t>=start && t<=now) scans.push({observed:t,key,bounds,id});
+      }
     }
+    return scans.sort((a,b)=>a.observed-b.observed);
   }
 
   async function refreshRadar() {
+    refreshed=Date.now();
+    clearTimeout(scrubTimer);
     if (pendingManifest) pendingManifest.abort();
-    stopPlayback();
-    detachFrame();
-    radarSource = "rainviewer";
-    frames = [];
-    frameIndex = 0;
-    radarStatus = "Loading radar…";
+    pendingManifest=null;
+    stopPlayback(); detachFrame();
+    radarSource=mode==="radar"?"rainviewer":mode;
+    frames=[]; frameIndex=0;
+    radarStatus=mode==="future"?"Loading forecast…":"Loading radar…";
     reportStatus();
     if (!radarEnabled) return;
-
-    const request = new AbortController();
-    pendingManifest = request;
-    const timeout = setTimeout(() => request.abort(), 12000);
-    try {
-      const resp = await fetch("https://api.rainviewer.com/public/weather-maps.json",
-        { cache: "no-store", signal: request.signal });
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      const data = await resp.json();
-      if (pendingManifest !== request) return;
-      const host = (data.host || "https://tilecache.rainviewer.com").replace(/\/$/, "");
-      if (host !== "https://tilecache.rainviewer.com") throw new Error("Unexpected radar host");
-      const past = data.radar.past || [];
-      const nowcast = data.radar.nowcast || [];
-      frames = past.concat(nowcast).map((f, i) => {
-        if (!/^\/v2\/radar\/[a-zA-Z0-9_-]+$/.test(f.path) || !Number.isFinite(f.time))
-          throw new Error("Invalid radar frame");
-        return {
-          label: "RainViewer · " + formatFrameTime(f.time) + (i >= past.length ? " (Forecast)" : ""),
-          url: host + f.path + "/256/{z}/{x}/{y}/2/1_1.png"
-        };
+    if (mode==="future") {
+      const hour=Math.floor(Date.now()/3600000);
+      frames=Array.from({length:6},(_,i)=>{
+        const t=(hour+i+1)*3600000;
+        return {label:"Forecast · "+timeLabel(t)+" · GDPS 15 km",time:new Date(t).toISOString().replace(".000","")};
       });
-      if (!frames.length) throw new Error("Empty radar manifest");
-      showFrame(Math.max(0, past.length - 1));
+      return showFrame(0);
+    }
+    if (mode==="radar" && el("source").value==="iem") return mosaic();
+    const request=new AbortController();
+    pendingManifest=request;
+    const timeout=setTimeout(()=>request.abort(),15000);
+    try {
+      let list;
+      if (mode==="local") {
+        list=await localFrames(request.signal);
+      } else {
+        const resp=await fetch("https://api.rainviewer.com/public/weather-maps.json",
+          {cache:"no-store",signal:request.signal});
+        if (!resp.ok) throw new Error("Manifest failed");
+        const data=await resp.json();
+        if (data.host && !/^https:\/\/tilecache\.rainviewer\.com\/?$/.test(data.host)) throw new Error("Unknown host");
+        list=data.radar.past.map(f=>{
+          if (!/^\/v2\/radar\/[a-zA-Z0-9_-]+$/.test(f.path) || !Number.isFinite(f.time)) throw new Error("Bad frame");
+          return {label:"RainViewer · "+timeLabel(f.time*1000),observed:f.time*1000,
+            url:"https://tilecache.rainviewer.com"+f.path+"/256/{z}/{x}/{y}/2/1_1.png"};
+        });
+      }
+      if (pendingManifest!==request) return;
+      if (!list.length) throw new Error("No frames");
+      frames=list;
+      showFrame(frames.length-1);
     } catch (e) {
-      if (pendingManifest === request) radarFailed();
+      if (pendingManifest===request) radarFailed(e.message==="No US radar within 245 km"?e.message:null);
     } finally {
       clearTimeout(timeout);
-      if (pendingManifest === request) pendingManifest = null;
+      if (pendingManifest===request) pendingManifest=null;
     }
   }
 
-  function showFrame(idx) {
+  function showFrame(index) {
     if (!radarEnabled || !frames.length) return;
-    detachFrame();
-    frameIndex = ((idx % frames.length) + frames.length) % frames.length;
-    const frame = frames[frameIndex];
-    const layer = L.tileLayer(frame.url, {
-      opacity: radarSource === "nexrad" ? 0.72 : 0.68,
-      pane: "fwWeather", maxNativeZoom: radarSource === "nexrad" ? 12 : 7, maxZoom: 18,
-      attribution: radarSource === "nexrad" ? "NEXRAD via Iowa Environmental Mesonet" : "RainViewer"
-    });
-    activeLayer = layer;
-    // Leaflet fires load even when every tile failed. Count decoded images for this batch.
-    let loaded = 0;
-    layer.on("loading", () => {
-      if (activeLayer !== layer) return;
-      loaded = 0;
-      radarStatus = "Loading radar…";
-      reportStatus();
+    detachFrame(playing);
+    frameIndex=(index%frames.length+frames.length)%frames.length;
+    const f=frames[frameIndex];
+    const opts={pane:"fwWeather",opacity:opacity(),maxZoom:18};
+    let layer;
+    if (f.key) {
+      f.label=f.id+" · "+["REF","VEL","CC","ZDR"][options()&3]+" · "+timeLabel(f.observed);
+      layer=L.imageOverlay("/volume/"+f.key+"?options="+options(),f.bounds,
+        {...opts,attribution:"NOAA Level II"});
+    } else if (f.time) {
+      layer=L.tileLayer.wms("https://geo.weather.gc.ca/geomet",{
+        ...opts,version:"1.3.0",layers:"GDPS_15km_PrecipRate",styles:"PRECIPPRTMMH",time:f.time,
+        format:"image/png",transparent:true,maxNativeZoom:6,attribution:"Forecast © ECCC"});
+    } else {
+      layer=L.tileLayer(f.url,{...opts,maxNativeZoom:radarSource==="nexrad"?10:7,
+        attribution:radarSource==="nexrad"?"NEXRAD via IEM":"RainViewer"});
+    }
+    activeLayer=layer;
+    radarStatus=(f.time?"Loading forecast":f.key?"Loading "+f.id:"Loading radar")+"…";
+    reportStatus();
+    function fail() {
+      // Let Leaflet finish its callbacks before detaching layers.
+      setTimeout(()=>{ if (activeLayer===layer && !ready) radarFailed(); },0);
+    }
+    function success() {
+      if (activeLayer!==layer || ready) return;
       clearTimeout(tileTimer);
-      tileTimer = setTimeout(() => {
-        if (activeLayer === layer && !loaded) radarFailed();
-      }, 12000);
-    });
-    layer.on("tileload", () => {
-      if (activeLayer !== layer || ++loaded !== 1) return;
-      clearTimeout(tileTimer);
-      radarStatus = frame.label;
+      if (previousLayer) map.removeLayer(previousLayer);
+      previousLayer=null;
+      ready=true; radarStatus=f.label;
       reportStatus();
-    });
-    layer.on("load", () => {
-      // Leaflet still accesses its map after dispatching load.
-      if (!loaded) setTimeout(() => {
-        if (activeLayer === layer && !loaded) radarFailed();
-      }, 0);
-    });
+    }
+    tileTimer=setTimeout(fail,f.key?40000:15000);
+    if (f.key) {
+      layer.on("load",success).on("error",fail);
+    } else {
+      layer.on("loading",()=>{
+        if (activeLayer!==layer || !ready) return;
+        ready=false;
+        clearTimeout(tileTimer);
+        tileTimer=setTimeout(fail,15000);
+      });
+      layer.on("tileload",success).on("load",()=>{
+        if (activeLayer===layer && !ready) fail();
+      });
+    }
     layer.addTo(map);
   }
 
   function stopPlayback() {
-    playing = false;
-    if (playTimer) { clearInterval(playTimer); playTimer = null; }
+    playing=false;
+    clearInterval(playTimer);
   }
-
-  window.fwTogglePlay = function() {
+  function play() {
+    clearInterval(playTimer);
+    playing=true;
+    playTimer=setInterval(()=>{
+      if (activeLayer && ready && (!activeLayer.isLoading || !activeLayer.isLoading())) showFrame(frameIndex+1);
+    },900/speed);
+  }
+  window.fwPause=()=>{stopPlayback();reportStatus();};
+  window.fwTogglePlay=()=>{
     if (!frames.length || !radarEnabled) return;
-    if (playing) {
-      stopPlayback();
-    } else {
-      playing = true;
-      playTimer = setInterval(() => { if (activeLayer && !activeLayer.isLoading()) showFrame(frameIndex + 1); }, 700);
-    }
+    if (playing) stopPlayback(); else play();
     reportStatus();
   };
-
-  window.fwStepFrame = function(delta) {
-    stopPlayback();
-    showFrame(frameIndex + delta);
-  };
-
-  window.fwSeekFrame = function(index) {
-    stopPlayback();
-    showFrame(index);
-  };
-
-  window.fwRefreshRadar = function() {
-    refreshRadar();
-    invalidateSoon();
-  };
-
+  window.fwSeekFrame=i=>{stopPlayback();showFrame(i);};
+  window.fwStepFrame=d=>window.fwSeekFrame(frameIndex+d);
+  window.fwRefreshRadar=()=>{refreshRadar();invalidateSoon();};
   // Overlay layers
   const overlays = {
     alerts: L.layerGroup(),
@@ -667,7 +795,7 @@
     if (typeof cc === "string") countryCode = cc.toUpperCase();
     locationMarker.setLatLng([lat, lon]);
     if (name) locationMarker.bindPopup("<b>" + escapeHtml(name) + "</b>");
-    map.setView([lat, lon], 7, { animate: true });
+    if (changed) map.setView([lat, lon], 7, { animate: false });
     if (enabledOverlays.alerts) loadAlertsOverlay();
     if (changed) {
       if (enabledOverlays.gibsIr) window.fwSetOverlay("gibsIr", true);
@@ -677,6 +805,7 @@
   };
 
   window.fwSetTheme = function(isDark) {
+    if (darkMode === !!isDark) return;
     darkMode = !!isDark;
     if (fallbackBase) { map.removeLayer(fallbackBase); fallbackBase = null; }
     map.removeLayer(darkTiles);
@@ -698,6 +827,66 @@
 
   window.fwInvalidateSize = invalidateSoon;
 
+  const key = name=>document.querySelector('[data-overlay="'+name+'"]');
+  function toggle(name, enabled) {
+    if (enabled && !el("combine").checked && (name==="radar" || name==="gibsImerg")) {
+      const other=name==="radar"?"gibsImerg":"radar";
+      if (enabledOverlays[other]) toggle(other,false);
+    }
+    key(name).checked=enabled;
+    window.fwSetOverlay(name,enabled);
+  }
+  function choose(next) {
+    mode=next;
+    for (const b of document.querySelectorAll("[data-mode]"))
+      b.setAttribute("aria-pressed",String(b.dataset.mode===mode));
+    closeSettings();
+    toggle("radar",true);
+  }
+  function closeSettings() {
+    el("settings").hidden=true;
+    el("layers").setAttribute("aria-expanded","false");
+  }
+  for (const b of document.querySelectorAll("[data-mode]")) b.onclick=()=>choose(b.dataset.mode);
+  for (const c of document.querySelectorAll("[data-overlay]")) c.onchange=()=>toggle(c.dataset.overlay,c.checked);
+  el("combine").onchange=()=>{
+    if (!el("combine").checked && radarEnabled && enabledOverlays.gibsImerg) toggle("gibsImerg",false);
+  };
+  el("layers").onclick=()=>{
+    el("settings").hidden=!el("settings").hidden;
+    el("layers").setAttribute("aria-expanded",String(!el("settings").hidden));
+  };
+  el("done").onclick=closeSettings;
+  el("source").onchange=()=>choose("radar");
+  el("opacity").oninput=()=>{if(activeLayer) activeLayer.setOpacity(opacity());};
+  for (const name of ["product","palette","smooth","filter"]) el(name).onchange=()=>{
+    if (mode==="local" && frames.length) window.fwSeekFrame(frameIndex);
+    else choose("local");
+  };
+  el("center").onclick=window.fwRecenter;
+  el("play").onclick=window.fwTogglePlay;
+  el("prev").onclick=()=>window.fwStepFrame(-1);
+  el("next").onclick=()=>window.fwStepFrame(1);
+  el("seek").oninput=()=>{
+    stopPlayback();
+    clearTimeout(scrubTimer);
+    const target=Number(el("seek").value);
+    scrubTimer=setTimeout(()=>showFrame(target),130);
+  };
+  el("speed").onclick=()=>{
+    speed=speed===2?0.5:speed*2;
+    el("speed").textContent=speed+"×";
+    if (playing) play();
+  };
+  let refreshed=Date.now();
+  setInterval(()=>{
+    if (document.hidden || !radarEnabled) return;
+    if (!playing && !pendingManifest && Date.now()-refreshed>=300000 &&
+        (!ready || frameIndex===frames.length-1 || mode==="future")) {
+      refreshed=Date.now(); refreshRadar();
+    } else reportStatus();
+  },30000);
+  document.addEventListener("visibilitychange",()=>{if(document.hidden) window.fwPause();});
   refreshRadar();
 </script>
 </body>

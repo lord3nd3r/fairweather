@@ -4,6 +4,13 @@ All notable changes to Fairweather are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## 1.2.4 (unreleased)
+
+- Add Local HD NEXRAD Level II radar with four products, scan age, playback controls and dark maps.
+- Add six hours of hourly GDPS Futurecast and prevent accidental overlap with satellite precipitation.
+- Improve Android radar mode changes and add native decoder and WebView regression tests.
+- Add an iOS 17 preview with forecasts, saved locations, alerts and radar.
+
 ## [1.2.3](https://github.com/lord3nd3r/fairweather/releases/tag/v1.2.3) - 2026-12-21
 
 ### Fixed

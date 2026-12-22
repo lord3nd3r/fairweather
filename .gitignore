@@ -25,3 +25,5 @@ android/local.properties
 *.aab
 *.jks
 *.keystore
+android/app/.cxx/
+ios/*.xcodeproj/

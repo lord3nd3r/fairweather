@@ -3,10 +3,8 @@ package io.github.lord3nd3r.fairweather.ui.screens
 import android.annotation.SuppressLint
 import android.net.Uri
 import android.util.Log
-import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
-import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -19,41 +17,14 @@ import android.webkit.SslErrorHandler
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material3.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import io.github.lord3nd3r.fairweather.data.RadarVolumes
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.lord3nd3r.fairweather.model.SavedLocation
 import org.json.JSONObject
-
-class RadarJsBridge(
-    private val onStatus: (label: String, count: Int, index: Int, playing: Boolean) -> Unit
-) {
-    @JavascriptInterface
-    fun onMapEvent(event: String, payloadJson: String) {
-        if (event == "radar_status") {
-            runCatching {
-                val obj = JSONObject(payloadJson)
-                onStatus(
-                    obj.optString("label", ""),
-                    obj.optInt("count", 0),
-                    obj.optInt("index", 0),
-                    obj.optBoolean("playing", false)
-                )
-            }
-        }
-    }
-}
 
 /**
  * Serves bundled APK assets (radar_map.html, leaflet/leaflet.js, leaflet/leaflet.css, images)
@@ -74,6 +45,15 @@ private object RadarAssetServer {
         if (!url.host.equals(HOST, ignoreCase = true)) return null
         if (!url.scheme.equals("https", ignoreCase = true)) return notFound()
         val path = url.path ?: return notFound()
+        if (path == "/station") {
+            val lat = url.getQueryParameter("lat")?.toDoubleOrNull() ?: return notFound()
+            val lon = url.getQueryParameter("lon")?.toDoubleOrNull() ?: return notFound()
+            return WebResourceResponse("application/json", "utf-8", RadarVolumes.station(lat, lon).byteInputStream())
+        }
+        if (path.startsWith("/volume/")) {
+            val image = runCatching { RadarVolumes.image(context, url) }.getOrNull() ?: return notFound()
+            return WebResourceResponse("image/png", null, image.inputStream())
+        }
         if (!path.startsWith(PREFIX)) return notFound()
         val assetPath = path.removePrefix(PREFIX)
         if (assetPath.isEmpty() || assetPath.contains("..")) return notFound()
@@ -99,21 +79,6 @@ private object RadarAssetServer {
         WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArray(0).inputStream())
 }
 
-private data class RadarOverlayChip(
-    val key: String,
-    val label: String
-)
-
-private val OVERLAY_CHIPS = listOf(
-    RadarOverlayChip("radar", "Radar"),
-    RadarOverlayChip("alerts", "Alerts"),
-    RadarOverlayChip("gibsIr", "IR Clouds"),
-    RadarOverlayChip("gibsImerg", "IMERG Precip"),
-    RadarOverlayChip("gibsSnow", "Snow Cover"),
-    RadarOverlayChip("aurora", "Aurora"),
-    RadarOverlayChip("hazards", "Hazards")
-)
-
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun RadarScreen(
@@ -124,24 +89,6 @@ fun RadarScreen(
 ) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var pageLoaded by remember { mutableStateOf(false) }
-    var frameLabel by remember { mutableStateOf("Loading radar…") }
-    var frameCount by remember { mutableIntStateOf(0) }
-    var frameIndex by remember { mutableIntStateOf(0) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var enabledMap by remember {
-        mutableStateOf(
-            mapOf(
-                "radar" to true,
-                "alerts" to false,
-                "gibsIr" to false,
-                "gibsImerg" to false,
-                "gibsSnow" to false,
-                "aurora" to false,
-                "hazards" to false
-            )
-        )
-    }
-
     LaunchedEffect(refreshRequest) {
         if (pageLoaded) webView?.evaluateJavascript("window.fwRefreshRadar();", null)
     }
@@ -185,7 +132,6 @@ fun RadarScreen(
                     )
                     isVerticalScrollBarEnabled = false
                     isHorizontalScrollBarEnabled = false
-                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
                     setBackgroundColor(0xFF0D1422.toInt())
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
@@ -205,17 +151,6 @@ fun RadarScreen(
                             return true
                         }
                     }
-                    addJavascriptInterface(
-                        RadarJsBridge { label, count, idx, playing ->
-                            post {
-                                frameLabel = label
-                                frameCount = count
-                                frameIndex = idx
-                                isPlaying = playing
-                            }
-                        },
-                        "FairweatherBridge"
-                    )
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(
                             view: WebView,
@@ -271,142 +206,37 @@ fun RadarScreen(
                     webView = this
                 }
             },
-            // No update block: RadarScreen recomposes on every radar frame tick (~650 ms), and
-            // sizing is handled by onPageFinished, onSizeChanged and ON_RESUME instead.
             onRelease = { view ->
                 view.destroy()
             }
         )
 
-    // Refresh radar frames and fix sizing whenever the app returns to the foreground.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        var paused = false
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    webView?.onResume()
-                    if (paused && pageLoaded) {
-                        webView?.evaluateJavascript(
-                            "window.fwInvalidateSize && window.fwInvalidateSize();" +
-                                "window.fwRefreshRadar && window.fwRefreshRadar();",
-                            null
-                        )
+        // Refresh radar frames and fix sizing whenever the app returns to the foreground.
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner) {
+            var paused = false
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> {
+                        webView?.onResume()
+                        if (paused && pageLoaded) {
+                            webView?.evaluateJavascript(
+                                "window.fwInvalidateSize && window.fwInvalidateSize();" +
+                                    "window.fwRefreshRadar && window.fwRefreshRadar();",
+                                null
+                            )
+                        }
                     }
-                }
-                Lifecycle.Event.ON_PAUSE -> {
-                    paused = true
-                    webView?.onPause()
-                }
-                else -> {}
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-        // Floating Overlay Chips at Top
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OVERLAY_CHIPS.forEach { chip ->
-                val selected = enabledMap[chip.key] == true
-                FilterChip(
-                    selected = selected,
-                    enabled = pageLoaded,
-                    onClick = {
-                        val next = !selected
-                        enabledMap = enabledMap + (chip.key to next)
-                        webView?.evaluateJavascript("window.fwSetOverlay('${chip.key}', $next);", null)
-                    },
-                    label = { Text(chip.label, style = MaterialTheme.typography.labelMedium) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f)
-                    ),
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = pageLoaded,
-                        selected = selected,
-                        borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-                    )
-                )
-            }
-        }
-
-        // Recenter FAB
-        SmallFloatingActionButton(
-            onClick = { webView?.evaluateJavascript("window.fwRecenter();", null) },
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-            contentColor = MaterialTheme.colorScheme.primary,
-            shape = CircleShape,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 14.dp, bottom = 86.dp)
-        ) {
-            Icon(Icons.Rounded.MyLocation, contentDescription = "Recenter map")
-        }
-
-        // Floating Radar Timeline Controls at Bottom
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-            tonalElevation = 4.dp
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(
-                    enabled = frameCount > 0,
-                    onClick = { webView?.evaluateJavascript("window.fwTogglePlay();", null) }
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause radar" else "Play radar",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-                IconButton(
-                    enabled = frameCount > 1,
-                    onClick = { webView?.evaluateJavascript("window.fwStepFrame(-1);", null) }
-                ) {
-                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous frame")
-                }
-                IconButton(
-                    enabled = frameCount > 1,
-                    onClick = { webView?.evaluateJavascript("window.fwStepFrame(1);", null) }
-                ) {
-                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next frame")
-                }
-                Column(modifier = Modifier.weight(1f).padding(start = 6.dp)) {
-                    Text(
-                        text = frameLabel.ifBlank { "Radar" },
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    if (frameCount > 1) {
-                        LinearProgressIndicator(
-                            progress = { (frameIndex + 1).toFloat() / frameCount.toFloat() },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .height(4.dp)
-                        )
+                    Lifecycle.Event.ON_PAUSE -> {
+                        paused = true
+                        webView?.evaluateJavascript("window.fwPause && window.fwPause()", null)
+                        webView?.onPause()
                     }
+                    else -> {}
                 }
             }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
     }
 }

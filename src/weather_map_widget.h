@@ -4,7 +4,11 @@
 #include "weather_types.h"
 #include "tracker_client.h"
 
+#include "radar/level2.h"
 #include <QCache>
+#include <QImage>
+#include <QPointer>
+#include <QNetworkReply>
 #include <QNetworkAccessManager>
 #include <QPixmap>
 #include <QSet>
@@ -30,6 +34,13 @@ public:
     void setRadarSource(RadarSource source);
     RadarSource effectiveRadarSource() const;
     void setRadarLoopPlaying(bool playing);
+    int frameCount() const;
+    int frameIndex() const { return m_radarFrameIdx; }
+    void seek(int index);
+    void setSpeed(int ms) { m_loopTimer->setInterval(ms); }
+    void setOpacityPercent(int percent) { m_opacity = percent / 100.; update(); }
+    void setLocalOptions(int options);
+    void setDarkMap(bool on) { m_darkMap = on; update(); }
     void setSatelliteVisible(bool visible);
     void setIrCloudsVisible(bool visible);
     void setIrCloudsConfig(const QString& layerName, const QString& satLabel, const QString& timeStr);
@@ -45,6 +56,8 @@ public:
     QString currentRadarFrameLabel() const;
 
 signals:
+    void rainViewerRefreshNeeded();
+    void playbackStopped();
     void featureClicked(const fw::MapOverlayFeature& feature);
     void zoomChanged(int zoom);
     void radarFrameChanged(const QString& label);
@@ -69,6 +82,28 @@ private:
     void drawLocationMarker(QPainter& p);
     void drawAttributionHud(QPainter& p);
     void advanceRadarFrame();
+    void resetTimeline();
+    void loadScan();
+    void drawLocal(QPainter& p);
+    void drawForecast(QPainter& p);
+    void drawLegend(QPainter& p);
+    QString forecastTime() const;
+
+    bool m_darkMap = true;
+    double m_opacity = 0.82;
+    int m_options = 0;
+    int m_generation = 0;
+    const radar::Station* m_station = nullptr;
+    QDateTime m_reference;
+    struct Scan { QDateTime timestamp; QString key; };
+    QVector<Scan> m_scans;
+    QString m_scanStatus;
+    bool m_busy = false;
+    QPointer<QNetworkReply> m_volumeRequest;
+    QCache<QString,QImage> m_rendered{24};
+    QCache<QString,QByteArray> m_volumes{96 * 1024};
+    QImage m_image;
+    QSet<QString> m_failedTiles;
 
     QNetworkAccessManager* m_nam = nullptr;
     QCache<QString, QPixmap> m_tileCache;

@@ -1,0 +1,21 @@
+add_library(level2 STATIC level2.cpp)
+target_compile_features(level2 PUBLIC cxx_std_17)
+target_include_directories(level2 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+if(ANDROID OR WIN32)
+    # Neither NDK nor MSVC includes libbz2. Pin the upstream source archive.
+    include(FetchContent)
+    FetchContent_Declare(bzip
+        URL https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
+        URL_HASH SHA256=ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269)
+    FetchContent_MakeAvailable(bzip)
+    add_library(bz STATIC)
+    foreach(unit blocksort huffman crctable randtable compress decompress bzlib)
+        target_sources(bz PRIVATE "${bzip_SOURCE_DIR}/${unit}.c")
+    endforeach()
+    target_include_directories(bz PUBLIC "${bzip_SOURCE_DIR}")
+    target_compile_definitions(level2 PRIVATE NOMINMAX)
+    target_link_libraries(level2 PRIVATE bz)
+else()
+    find_package(BZip2 REQUIRED)
+    target_link_libraries(level2 PRIVATE BZip2::BZip2)
+endif()

@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(FairweatherRadar LANGUAGES C CXX)
+add_subdirectory(../../src/radar radar)
+add_library(fwradar SHARED src/main/cpp/radar.cpp ../../src/radar/mobile.cpp)
+target_link_libraries(fwradar PRIVATE level2 z)
+target_link_options(fwradar PRIVATE "-Wl,-z,max-page-size=16384")

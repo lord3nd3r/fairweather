@@ -1,5 +1,5 @@
 Name:           fairweather
-Version:        1.2.3
+Version:        1.2.4
 Release:        1%{?dist}
 Summary:        Native desktop weather client with interactive radar map and storm trackers
 License:        MIT
@@ -8,6 +8,7 @@ Packager:       Kristopher Craig <lord3nd3r@gmail.com>
 
 BuildRequires:  cmake >= 3.16
 BuildRequires:  gcc-c++
+BuildRequires:  bzip2-devel
 BuildRequires:  ninja-build
 BuildRequires:  qt6-qtbase-devel
 
@@ -42,6 +43,9 @@ cp %{_sourcedir}/fairweather-%{version}/README.md ./README.md
 %{_datadir}/metainfo/io.github.fairweather.Fairweather.metainfo.xml
 
 %changelog
+* Mon Dec 21 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.4-1
+- Add local Level II radar and Futurecast.
+
 * Mon Dec 21 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.3-1
 - Fix the Android radar basemap and overlays, and improve weather reliability on Android and desktop.
 

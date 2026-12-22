@@ -49,7 +49,20 @@ WeatherMapWidget::WeatherMapWidget(QWidget* parent)
     };
     m_radarFrameIdx = m_iemFrames.size() - 1;
 
-    m_loopTimer->setInterval(750);
+    m_reference = QDateTime::currentDateTimeUtc();
+    auto* refresh = new QTimer(this);
+    connect(refresh, &QTimer::timeout, this, [this] {
+        if (!isVisible() || !m_radarVisible || m_loopTimer->isActive()) return;
+        const auto source = effectiveRadarSource();
+        if (source == RadarSource::Local && m_radarFrameIdx + 1 < frameCount()) return;
+        if (source == RadarSource::RainViewer) emit rainViewerRefreshNeeded();
+        clearOverlayTileCaches();
+    });
+    refresh->start(300000);
+    auto* clock = new QTimer(this);
+    connect(clock, &QTimer::timeout, this, [this] { emit radarFrameChanged(currentRadarFrameLabel()); });
+    clock->start(30000);
+    m_loopTimer->setInterval(900);
     connect(m_loopTimer, &QTimer::timeout, this, &WeatherMapWidget::advanceRadarFrame);
 }
 
@@ -74,12 +87,7 @@ void WeatherMapWidget::setLocationMarker(double lat, double lon, const QString& 
     m_markerLabel = label;
     m_markerCountryCode = countryCode.trimmed().toUpper();
     m_markerIsUS = (m_markerCountryCode == "US");
-    if (effectiveRadarSource() != RadarSource::IemNexrad && m_loopTimer->isActive()) {
-        m_loopTimer->stop();
-        m_radarFrameIdx = m_iemFrames.size() - 1;
-    }
-    emit radarFrameChanged(currentRadarFrameLabel());
-    update();
+    resetTimeline();
 }
 
 void WeatherMapWidget::zoomIn() {
@@ -100,20 +108,12 @@ void WeatherMapWidget::zoomOut() {
 
 void WeatherMapWidget::setRadarVisible(bool visible) {
     m_radarVisible = visible;
-    if (!visible && m_loopTimer->isActive()) {
-        m_loopTimer->stop();
-    }
-    update();
+    resetTimeline();
 }
 
 void WeatherMapWidget::setRadarSource(RadarSource source) {
     m_radarSource = source;
-    if (effectiveRadarSource() != RadarSource::IemNexrad && m_loopTimer->isActive()) {
-        m_loopTimer->stop();
-        m_radarFrameIdx = m_iemFrames.size() - 1;
-    }
-    emit radarFrameChanged(currentRadarFrameLabel());
-    update();
+    resetTimeline();
 }
 
 RadarSource WeatherMapWidget::effectiveRadarSource() const {
@@ -127,14 +127,8 @@ RadarSource WeatherMapWidget::effectiveRadarSource() const {
 }
 
 void WeatherMapWidget::setRadarLoopPlaying(bool playing) {
-    if (playing && m_radarVisible && effectiveRadarSource() == RadarSource::IemNexrad) {
-        m_loopTimer->start();
-    } else {
-        m_loopTimer->stop();
-        m_radarFrameIdx = m_iemFrames.size() - 1;
-        emit radarFrameChanged(currentRadarFrameLabel());
-    }
-    update();
+    if (playing && frameCount()>1 && m_radarVisible) m_loopTimer->start();
+    else m_loopTimer->stop();
 }
 
 void WeatherMapWidget::setSatelliteVisible(bool visible) {
@@ -199,37 +193,15 @@ void WeatherMapWidget::setTrackerFeatures(TrackerLayer layer, const QVector<MapO
 
 void WeatherMapWidget::setRainViewerInfo(const RainViewerInfo& info) {
     m_rainViewer = info;
+    emit radarFrameChanged(currentRadarFrameLabel());
     update();
 }
 
 void WeatherMapWidget::clearOverlayTileCaches() {
     // Clear memory cache so radar/satellite tiles refresh; OSM tiles reload instantly from disk cache
     m_tileCache.clear();
-    update();
-}
-
-QString WeatherMapWidget::currentRadarFrameLabel() const {
-    switch (effectiveRadarSource()) {
-        case RadarSource::EcccWms:
-            return "ECCC Radar Live";
-        case RadarSource::DwdWms:
-            return "DWD Radar Live";
-        case RadarSource::RainViewer:
-            return m_rainViewer.valid ? "RainViewer Live" : "RainViewer (loading)";
-        case RadarSource::IemNexrad:
-        case RadarSource::Auto: {
-            static const char* labels[] = {"-50 min", "-40 min", "-30 min", "-20 min", "-10 min", "-5 min", "Live"};
-            int idx = qBound(0, m_radarFrameIdx, 6);
-            return QString("NEXRAD %1").arg(labels[idx]);
-        }
-    }
-    return "Live";
-}
-
-void WeatherMapWidget::advanceRadarFrame() {
-    m_radarFrameIdx = (m_radarFrameIdx + 1) % m_iemFrames.size();
-    emit radarFrameChanged(currentRadarFrameLabel());
-    update();
+    m_failedTiles.clear();
+    resetTimeline();
 }
 
 QPointF WeatherMapWidget::lonLatToScreen(double lon, double lat) const {
@@ -271,7 +243,7 @@ QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& ur
     if (!isAllowedTileUrl(url)) {
         return QPixmap();
     }
-    if (m_inFlight.contains(cacheKey)) {
+    if (m_inFlight.contains(cacheKey) || m_failedTiles.contains(cacheKey)) {
         return QPixmap();
     }
     m_inFlight.insert(cacheKey);
@@ -287,15 +259,10 @@ QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& ur
     connect(reply, &QNetworkReply::finished, this, [this, reply, cacheKey, diskCache, diskPath]() {
         reply->deleteLater();
         m_inFlight.remove(cacheKey);
-        if (reply->error() != QNetworkReply::NoError) {
-            return;
-        }
         QByteArray bytes;
-        if (!readBoundedReply(reply, kMaxTileResponseBytes, bytes)) {
-            return;
-        }
         QPixmap pm;
-        if (pm.loadFromData(bytes)) {
+        if (reply->error() == QNetworkReply::NoError &&
+            readBoundedReply(reply, kMaxTileResponseBytes, bytes) && pm.loadFromData(bytes)) {
             m_tileCache.insert(cacheKey, new QPixmap(pm));
             if (diskCache && !diskPath.isEmpty()) {
                 QDir().mkpath(QFileInfo(diskPath).absolutePath());
@@ -307,6 +274,9 @@ QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& ur
                     f.write(bytes);
                 }
             }
+            update();
+        } else {
+            m_failedTiles.insert(cacheKey);
             update();
         }
     });
@@ -497,9 +467,11 @@ void WeatherMapWidget::drawLocationMarker(QPainter& p) {
 
 void WeatherMapWidget::drawAttributionHud(QPainter& p) {
     QStringList sources;
-    sources << "© OpenStreetMap";
+    sources << (m_darkMap ? "Esri, HERE, Garmin, © OSM contributors" : "© OpenStreetMap");
     if (m_radarVisible) {
         switch (effectiveRadarSource()) {
+            case RadarSource::Local: sources << "NOAA Level II via Unidata"; break;
+            case RadarSource::Future: sources << "Forecast © ECCC"; break;
             case RadarSource::IemNexrad:
             case RadarSource::Auto:
                 sources << "IEM NEXRAD";
@@ -554,12 +526,16 @@ void WeatherMapWidget::drawAttributionHud(QPainter& p) {
 
 void WeatherMapWidget::paintEvent(QPaintEvent*) {
     QPainter p(this);
-    p.fillRect(rect(), QColor(206, 224, 242));
-
-    // 1. Base map (OpenStreetMap)
-    drawTileLayer(p, "osm", m_zoom, 1.0, true, [](int z, int x, int y) {
-        return QUrl(QString("https://tile.openstreetmap.org/%1/%2/%3.png").arg(z).arg(x).arg(y));
-    });
+    p.fillRect(rect(), m_darkMap ? QColor("#182330") : QColor(206, 224, 242));
+    if (m_darkMap) {
+        drawTileLayer(p, "esriBase", m_zoom, 1, true, [](int z,int x,int y) {
+            return QUrl(QString("https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/%1/%2/%3").arg(z).arg(y).arg(x));
+        });
+    } else {
+        drawTileLayer(p, "osm", m_zoom, 1, true, [](int z,int x,int y) {
+            return QUrl(QString("https://tile.openstreetmap.org/%1/%2/%3.png").arg(z).arg(x).arg(y));
+        });
+    }
 
     // 2a. NASA GIBS Infrared Clouds (rendered beneath radar)
     if (m_irCloudsVisible && !m_irCloudsLayer.isEmpty() && !m_irCloudsTime.isEmpty()) {
@@ -603,16 +579,20 @@ void WeatherMapWidget::paintEvent(QPaintEvent*) {
     // 3. Live Radar Overlay (US IEM NEXRAD / CA ECCC GeoMet WMS / DE DWD WMS / Global RainViewer)
     if (m_radarVisible) {
         const RadarSource src = effectiveRadarSource();
-        if (src == RadarSource::IemNexrad) {
+        if (src == RadarSource::Local) {
+            drawLocal(p);
+        } else if (src == RadarSource::Future) {
+            drawForecast(p);
+        } else if (src == RadarSource::IemNexrad) {
             QString frame = m_iemFrames.value(m_radarFrameIdx, "nexrad-n0q-900913");
             int radZoom = qMin(m_zoom, 10);
-            drawTileLayer(p, frame, radZoom, 0.72, false, [frame](int z, int x, int y) {
+            drawTileLayer(p, frame, radZoom, m_opacity, false, [frame](int z, int x, int y) {
                 return QUrl(QString("https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/%1/%2/%3/%4.png")
                                 .arg(frame).arg(z).arg(x).arg(y));
             });
         } else if (src == RadarSource::EcccWms) {
             int radZoom = qMin(m_zoom, 10);
-            drawTileLayer(p, "eccc_wms", radZoom, 0.68, false, [](int z, int x, int y) {
+            drawTileLayer(p, "eccc_wms", radZoom, m_opacity, false, [](int z, int x, int y) {
                 WebMercatorBbox b = tileToWebMercatorBbox(z, x, y);
                 return QUrl(QString("https://geo.weather.gc.ca/geomet?service=WMS&version=1.3.0&request=GetMap"
                                     "&layers=RADAR_1KM_RRAI&styles=&format=image/png&transparent=true"
@@ -624,7 +604,7 @@ void WeatherMapWidget::paintEvent(QPaintEvent*) {
             });
         } else if (src == RadarSource::DwdWms) {
             int radZoom = qMin(m_zoom, 10);
-            drawTileLayer(p, "dwd_wms", radZoom, 0.68, false, [](int z, int x, int y) {
+            drawTileLayer(p, "dwd_wms", radZoom, m_opacity, false, [](int z, int x, int y) {
                 WebMercatorBbox b = tileToWebMercatorBbox(z, x, y);
                 return QUrl(QString("https://maps.dwd.de/geoserver/dwd/wms?service=WMS&version=1.3.0&request=GetMap"
                                     "&layers=dwd:Niederschlagsradar&styles=&format=image/png&transparent=true"
@@ -640,13 +620,18 @@ void WeatherMapWidget::paintEvent(QPaintEvent*) {
             int rvZoom = qMin(m_zoom, 7);
             QString host = m_rainViewer.host;
             QString path = m_rainViewer.latestRadarPath;
-            drawTileLayer(p, "rv_" + QString::number(m_rainViewer.timestamp), rvZoom, 0.72, false,
+            drawTileLayer(p, "rv_" + QString::number(m_rainViewer.timestamp), rvZoom, m_opacity, false,
                           [host, path](int z, int x, int y) {
                               return QUrl(QString("%1%2/256/%3/%4/%5/2/1_1.png").arg(host, path).arg(z).arg(x).arg(y));
                           });
         }
     }
 
+    if (m_darkMap) {
+        drawTileLayer(p, "esriLabels", m_zoom, 1, true, [](int z,int x,int y) {
+            return QUrl(QString("https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/%1/%2/%3").arg(z).arg(y).arg(x));
+        });
+    }
     // 4. Aurora Oval Overlay (NOAA SWPC OVATION Prime)
     drawAuroraOverlay(p);
 
@@ -660,6 +645,7 @@ void WeatherMapWidget::paintEvent(QPaintEvent*) {
     // 6. Location Marker & Attribution HUD
     drawLocationMarker(p);
     drawAttributionHud(p);
+    if (m_radarVisible) drawLegend(p);
 }
 
 void WeatherMapWidget::mousePressEvent(QMouseEvent* event) {

@@ -4,7 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName = (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.2.3"
+val appVersionName = (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.2.4"
 val computedVersionCode = run {
     val overrideCode = (findProperty("versionCode") as String?)?.toIntOrNull()
     if (overrideCode != null) {
@@ -31,7 +31,15 @@ val hasReleaseSigning = keystorePath != null &&
 android {
     namespace = "io.github.lord3nd3r.fairweather"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild {
+        cmake {
+            path = file("CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
+    sourceSets.getByName("androidTest").assets.srcDir("../../tests/data")
     defaultConfig {
         applicationId = "io.github.lord3nd3r.fairweather"
         minSdk = 26
@@ -103,6 +111,10 @@ android {
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
+    androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")

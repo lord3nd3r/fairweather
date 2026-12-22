@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         cmake \
         ninja-build \
-        qt6-base-dev \
+        libbz2-dev qt6-base-dev \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
@@ -40,7 +40,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Apply latest Ubuntu security updates, then install Qt 6 runtime, X11/Wayland plugins, OpenGL/EGL, fonts, and TLS certificates.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends \
-        libqt6core6t64 \
+        libbz2-1.0 'libqt6concurrent6*' libqt6core6t64 \
         libqt6gui6t64 \
         libqt6widgets6t64 \
         libqt6network6t64 \

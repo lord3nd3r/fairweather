@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build qt6-base-dev
+          sudo apt-get install -y cmake ninja-build libbz2-dev qt6-base-dev
 
       - name: Install Qt 6 (Windows)
         if: runner.os == 'Windows'
@@ -122,3 +122,40 @@ jobs:
         with:
           name: android-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Enable emulator acceleration
+        run: sudo chmod 666 /dev/kvm
+
+      - name: Exercise WebView and native radar on Android 15
+        uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 18
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          working-directory: android
+          script: ./gradlew connectedDebugAndroidTest
+
+  ios:
+    name: iOS Simulator
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Build simulator app
+        working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild -project Fairweather.xcodeproj -scheme Fairweather -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          app=build/Build/Products/Debug-iphonesimulator/Fairweather.app
+          test -f "$app/assets/radar_map.html"
+          ditto -c -k --keepParent "$app" Fairweather-simulator.zip
+          device=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" io.github.lord3nd3r.fairweather
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator
+          path: ios/Fairweather-simulator.zip

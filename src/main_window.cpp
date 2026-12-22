@@ -27,6 +27,8 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QShortcut>
+#include <QSlider>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTableWidget>
@@ -637,7 +639,7 @@ void MainWindow::setupRadarTab() {
 
     m_radarLoopBtn = new QPushButton("▶ Play Radar Loop");
     m_radarLoopBtn->setCheckable(true);
-    m_radarFrameLabel = new QLabel("NEXRAD Live");
+    m_radarFrameLabel = new QLabel("IEM · latest");
     m_radarFrameLabel->setStyleSheet("font-weight: bold; padding: 0 6px;");
 
     navRow->addWidget(zoomInBtn);
@@ -649,6 +651,8 @@ void MainWindow::setupRadarTab() {
     mapRadLbl->setStyleSheet("font-weight: bold;");
     m_mapRadarSourceCombo = new QComboBox();
     m_mapRadarSourceCombo->addItem("Auto (Regional)", static_cast<int>(RadarSource::Auto));
+    m_mapRadarSourceCombo->addItem("Local HD · Level II", static_cast<int>(RadarSource::Local));
+    m_mapRadarSourceCombo->addItem("Futurecast · 6 hours", static_cast<int>(RadarSource::Future));
     m_mapRadarSourceCombo->addItem("US — IEM NEXRAD", static_cast<int>(RadarSource::IemNexrad));
     m_mapRadarSourceCombo->addItem("Canada — ECCC GeoMet", static_cast<int>(RadarSource::EcccWms));
     m_mapRadarSourceCombo->addItem("Germany — DWD Radar", static_cast<int>(RadarSource::DwdWms));
@@ -656,14 +660,15 @@ void MainWindow::setupRadarTab() {
     navRow->addWidget(mapRadLbl);
     navRow->addWidget(m_mapRadarSourceCombo);
     navRow->addStretch();
-    navRow->addWidget(m_radarLoopBtn);
-    navRow->addWidget(m_radarFrameLabel);
+    auto* darkMap = new QCheckBox("Dark map");
+    darkMap->setChecked(true);
+    navRow->addWidget(darkMap);
     mapLayout->addLayout(navRow);
 
     auto* layerRow = new QHBoxLayout();
     auto* layersLbl = new QLabel("Layers:");
     layersLbl->setStyleSheet("font-weight: bold;");
-    m_chkRadar = new QCheckBox("Live Radar");
+    m_chkRadar = new QCheckBox("Radar / forecast");
     m_chkRadar->setChecked(true);
     m_chkSat = new QCheckBox("GOES Satellite");
     m_chkSat->setChecked(false);
@@ -706,6 +711,9 @@ void MainWindow::setupRadarTab() {
     layerRow2->addWidget(m_chkHazards);
     layerRow2->addWidget(m_chkAlertAreas);
     layerRow2->addStretch();
+    auto* combine = new QCheckBox("Stack precipitation");
+    combine->setToolTip("Allow satellite precipitation and radar to overlap");
+    layerRow2->addWidget(combine);
     mapLayout->addLayout(layerRow2);
 
     m_trackerStatusLabel = new QLabel("Tracker layers will load when viewed...");
@@ -740,18 +748,105 @@ void MainWindow::setupRadarTab() {
     connect(m_mapWidget, &WeatherMapWidget::featureClicked, this, &MainWindow::onMapFeatureClicked);
 
     connect(m_chkRadar, &QCheckBox::toggled, m_mapWidget, &WeatherMapWidget::setRadarVisible);
-    const auto syncLoopButton = [this]() {
-        const bool available = m_chkRadar->isChecked() &&
-                               m_mapWidget->effectiveRadarSource() == RadarSource::IemNexrad;
+    auto* timeline = new QHBoxLayout();
+    auto* back = new QPushButton("◀");
+    auto* forward = new QPushButton("▶");
+    auto* seek = new QSlider(Qt::Horizontal);
+    seek->setAccessibleName("Radar frame");
+    seek->setTracking(false);
+    auto* speed = new QComboBox();
+    speed->addItems({"0.5×","1×","2×"});
+    speed->setCurrentIndex(1);
+    auto* opacity = new QSlider(Qt::Horizontal);
+    opacity->setAccessibleName("Radar opacity");
+    opacity->setRange(10,100);
+    opacity->setValue(82);
+    opacity->setMaximumWidth(112);
+    timeline->addWidget(m_radarLoopBtn);
+    timeline->addWidget(back);
+    timeline->addWidget(seek,1);
+    timeline->addWidget(forward);
+    timeline->addWidget(speed);
+    timeline->addWidget(new QLabel("Opacity"));
+    timeline->addWidget(opacity);
+    timeline->addWidget(m_radarFrameLabel);
+    mapLayout->addLayout(timeline);
+
+    auto* hd = new QWidget();
+    auto* hdRow = new QHBoxLayout(hd);
+    hdRow->setContentsMargins(0,0,0,0);
+    auto* product = new QComboBox();
+    product->addItems({"Reflectivity (dBZ)","Radial velocity (m/s)","Correlation coefficient","Differential reflectivity"});
+    auto* palette = new QComboBox();
+    palette->addItems({"Classic","Vivid"});
+    auto* smooth = new QCheckBox("Smooth");
+    auto* filter = new QCheckBox("Hide below 10 dBZ");
+    hdRow->addWidget(product);
+    hdRow->addWidget(palette);
+    hdRow->addWidget(smooth);
+    hdRow->addWidget(filter);
+    hdRow->addStretch();
+    hd->hide();
+    mapLayout->addWidget(hd);
+    const auto configure = [this,product,palette,smooth,filter] {
+        const int kind=product->currentIndex();
+        palette->setEnabled(kind==0);
+        filter->setEnabled(kind==0);
+        m_mapWidget->setLocalOptions(kind + palette->currentIndex()*4 +
+                                     smooth->isChecked()*8 + filter->isChecked()*16);
+    };
+    for (auto* menu:{product,palette}) connect(menu,&QComboBox::currentIndexChanged,this,configure);
+    for (auto* option:{smooth,filter}) connect(option,&QCheckBox::toggled,this,configure);
+
+    connect(m_mapWidget,&WeatherMapWidget::rainViewerRefreshNeeded,m_trackerClient,&TrackerClient::fetchRainViewerMetadata);
+    connect(m_mapWidget,&WeatherMapWidget::playbackStopped,this,[this] {m_radarLoopBtn->setChecked(false);});
+    connect(speed,&QComboBox::currentIndexChanged,this,[this](int i) {m_mapWidget->setSpeed(1800>>i);});
+    connect(opacity,&QSlider::valueChanged,m_mapWidget,&WeatherMapWidget::setOpacityPercent);
+    const auto selectFrame = [this](int i) {
+        m_radarLoopBtn->setChecked(false);
+        m_mapWidget->seek(i);
+    };
+    connect(seek,&QSlider::valueChanged,this,selectFrame);
+    connect(back,&QPushButton::clicked,this,[seek,selectFrame] {
+        selectFrame(seek->value()==0 ? seek->maximum() : seek->value()-1);
+    });
+    connect(forward,&QPushButton::clicked,this,[seek,selectFrame] {
+        selectFrame(seek->value()==seek->maximum() ? 0 : seek->value()+1);
+    });
+    connect(seek,&QSlider::sliderPressed,this,[this] {m_radarLoopBtn->setChecked(false);});
+    const auto syncLoopButton = [this,seek,back,forward,hd] {
+        const bool available = m_chkRadar->isChecked() && m_mapWidget->frameCount()>1;
         if (!available) m_radarLoopBtn->setChecked(false);
         m_radarLoopBtn->setEnabled(available);
+        hd->setVisible(m_mapWidget->effectiveRadarSource()==RadarSource::Local);
+        back->setEnabled(available);
+        forward->setEnabled(available);
+        seek->setEnabled(available);
+        if (!seek->isSliderDown()) {
+            QSignalBlocker blocker(seek);
+            seek->setRange(0,qMax(0,m_mapWidget->frameCount()-1));
+            seek->setValue(m_mapWidget->frameIndex());
+        }
     };
     connect(m_chkRadar, &QCheckBox::toggled, this, syncLoopButton);
     connect(m_mapWidget, &WeatherMapWidget::radarFrameChanged, this, syncLoopButton);
     syncLoopButton();
+    connect(darkMap,&QCheckBox::toggled,m_mapWidget,&WeatherMapWidget::setDarkMap);
+    const auto preventOverlap=[this,combine] {
+        if (!combine->isChecked() && m_chkRadar->isChecked() &&
+            m_mapOverlayCombo->currentData().toInt()==int(MapOverlayKind::GibsPrecip))
+            m_mapOverlayCombo->setCurrentIndex(0);
+    };
+    connect(combine,&QCheckBox::toggled,this,preventOverlap);
+    connect(m_chkRadar,&QCheckBox::toggled,this,preventOverlap);
+    connect(m_mapOverlayCombo,&QComboBox::currentIndexChanged,this,[this,combine] {
+        if (!combine->isChecked() && m_mapOverlayCombo->currentData().toInt()==int(MapOverlayKind::GibsPrecip))
+            m_chkRadar->setChecked(false);
+    });
     connect(m_mapRadarSourceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
         auto src = static_cast<RadarSource>(m_mapRadarSourceCombo->currentData().toInt());
         m_mapWidget->setRadarSource(src);
+        m_chkRadar->setChecked(true);
         if (m_mapWidget->effectiveRadarSource() == RadarSource::RainViewer) {
             m_trackerClient->fetchRainViewerMetadata();
         }

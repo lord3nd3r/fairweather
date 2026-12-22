@@ -468,7 +468,7 @@ bool isAllowedTileUrl(const QUrl& url) {
         return false;
     }
     const QString host = url.host().toLower();
-    return host == "tile.openstreetmap.org" ||
+    return host == "services.arcgisonline.com" || host == "tile.openstreetmap.org" ||
            host == "mesonet.agron.iastate.edu" ||
            host == "gibs.earthdata.nasa.gov" ||
            host == "geo.weather.gc.ca" ||
