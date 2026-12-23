@@ -5,11 +5,20 @@
 
 namespace radar {
 std::string nearestJson(double lat, double lon) {
-    const auto* site=nearest(lat,lon);
-    if (!site) return "null";
-    // Integer microdegrees keep JSON independent of the process locale.
-    return "[\"" + std::string(site->id) + "\"," + std::to_string(int(site->lat*1e6)) +
-           "," + std::to_string(int(site->lon*1e6)) + "]";
+    const auto sites=nearby(lat,lon);
+    if (sites.empty()) return "null";
+    // First three fields retain the original station contract. Include distances
+    // so the map can keep its current site near an equidistant boundary.
+    auto fields=[](Candidate c) {
+        return "\"" + std::string(c.site->id) + "\"," + std::to_string(int(c.site->lat*1e6)) +
+               "," + std::to_string(int(c.site->lon*1e6));
+    };
+    std::string result="["+fields(sites.front())+",[";
+    for (const auto& c:sites) {
+        if (result.back()==']') result+=",";
+        result+="["+fields(c)+","+std::to_string(int(c.km*1000))+"]";
+    }
+    return result+"]]";
 }
 
 using Bytes=std::vector<uint8_t>;

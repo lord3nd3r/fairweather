@@ -42,9 +42,9 @@ public:
     int frameIndex() const { return m_radarFrameIdx; }
     void seek(int index);
     void setSpeed(int ms) { m_loopTimer->setInterval(ms); }
-    void setOpacityPercent(int percent) { m_opacity = percent / 100.; update(); }
+    void setOpacityPercent(int percent) { m_opacity = percent / 100.; repaintMap(); }
     void setLocalOptions(int options);
-    void setDarkMap(bool on) { m_darkMap = on; update(); }
+    void setDarkMap(bool on) { m_darkMap = on; repaintMap(); }
     void setSatelliteVisible(bool visible);
     void setIrCloudsVisible(bool visible);
     void setIrCloudsConfig(const QString& layerName, const QString& satLabel, const QString& timeStr);
@@ -67,6 +67,7 @@ signals:
     void radarFrameChanged(const QString& label);
 
 protected:
+    void resizeEvent(QResizeEvent* event) override;
     void paintEvent(QPaintEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -88,6 +89,20 @@ private:
     void drawAttributionHud(QPainter& p);
     void advanceRadarFrame();
     void resetTimeline();
+    void settleAuto(bool force=false);
+    bool tryNextStation();
+    void startFade();
+    void paintMap(QPainter& p);
+    void repaintMap();
+    QWidget* m_surface = nullptr;
+    QTimer m_settle, m_fade;
+    QElapsedTimer m_fadeTime;
+    const radar::Station *m_autoStation=nullptr, *m_previousSite=nullptr;
+    QImage m_previous;
+    QHash<QString,qint64> m_failedSites;
+    bool m_closeZoom=false, m_handoff=false;
+    double m_blend=1;
+
     void loadScan();
     void drawLocal(QPainter& p);
     void drawForecast(QPainter& p);
@@ -96,7 +111,7 @@ private:
 
     bool m_darkMap = true;
     double m_opacity = 0.82;
-    int m_options = 0;
+    int m_options = 8;
     int m_generation = 0;
     const radar::Station* m_station = nullptr;
     QDateTime m_reference;

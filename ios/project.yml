@@ -28,3 +28,22 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Use your location for local weather and radar when requested."
+  RadarTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [RadarTests]
+    dependencies:
+      - target: Fairweather
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.lord3nd3r.fairweather.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+schemes:
+  Fairweather:
+    build:
+      targets:
+        Fairweather: all
+    test:
+      targets:
+        - RadarTests

@@ -1,3 +1,4 @@
+#include "weather_map_widget.h"
 #include "level2.h"
 #include "map_types.h"
 #include "settings_manager.h"
@@ -20,6 +21,30 @@ class FairweatherTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void testAutoRadar() {
+        fw::WeatherMapWidget map;
+        auto move=[&](double lon,int zoom) {
+            map.setCenter(30.25,lon,zoom);
+            map.setRadarSource(fw::RadarSource::Auto);
+        };
+        move(-85.65,8);
+        QCOMPARE(map.effectiveRadarSource(),fw::RadarSource::IemNexrad);
+        move(-85.65,9);
+        QVERIFY(map.currentRadarFrameLabel().contains("KEVX"));
+        move(-85.11,8);
+        QVERIFY(map.currentRadarFrameLabel().contains("KEVX"));
+        move(-84.35,10);
+        QVERIFY(map.currentRadarFrameLabel().contains("KTLH"));
+        move(-84.35,7);
+        QCOMPARE(map.effectiveRadarSource(),fw::RadarSource::IemNexrad);
+        move(-35,10);
+        QVERIFY(map.effectiveRadarSource()!=fw::RadarSource::Local);
+        map.setRadarSource(fw::RadarSource::Future);
+        map.setCenter(30.25,-85.65,11);
+        QCOMPARE(map.frameCount(),6);
+        QCOMPARE(map.effectiveRadarSource(),fw::RadarSource::Future);
+    }
+
     void testLocalRadar() {
         const auto *site = radar::nearest(30.245, -85.65);
         QVERIFY(site);
@@ -34,6 +59,9 @@ private slots:
             QCOMPARE(int(image.indices.size()), radar::side * radar::side);
             QVERIFY(image.indices[(radar::side + 1) * radar::side / 2]);
             QVERIFY(!image.indices.front());
+            const auto smoothed=radar::render(bytes,data.size(),*site,radar::Product(i),false,true,false);
+            QVERIFY(smoothed.indices==image.indices); // Uniform echo with empty surroundings
+
         }
         QVERIFY(radar::render(bytes, data.size()-1, *site, radar::Reflectivity, false, false, false).indices.empty());
         QVERIFY(radar::render(bytes, data.size(), *radar::lookup("KTLH"), radar::Reflectivity, false, false, false).indices.empty());

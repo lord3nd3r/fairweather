@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         cmake \
         ninja-build \
-        libbz2-dev qt6-base-dev \
+        libbz2-dev libqt6opengl6-dev qt6-base-dev \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
@@ -45,7 +45,7 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get inst
         libqt6widgets6t64 \
         libqt6network6t64 \
         libqt6dbus6t64 \
-        libqt6opengl6t64 \
+        'libqt6openglwidgets6*' libqt6opengl6t64 \
         qt6-qpa-plugins \
         qt6-wayland \
         libgl1 \

@@ -3,7 +3,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from shutil import which
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -20,8 +20,17 @@ def respond(route):
     counts[url.hostname] += 1
     if url.hostname == "appassets.androidplatform.net":
         if url.path == "/station":
-            return route.fulfill(json=["KEVX", 30565030, -85921660])
+            lon = float(parse_qs(url.query)["lon"][0])
+            if lon > -80:
+                return route.fulfill(body="null", content_type="application/json")
+            west = ["KEVX", 30565030, -85921660, 50000]
+            east = ["KTLH", 30397490, -84328890, 80000]
+            if lon > -85.2:
+                east[3] = 40000 if lon < -85 else 10000
+            return route.fulfill(json=west[:3] + [[west, east]])
         if url.path.startswith("/volume/"):
+            if mode == "bad-volume":
+                return route.abort()
             return route.fulfill(body=tile, content_type="image/png")
         return route.fulfill(path=assets / url.path.removeprefix("/assets/"))
     if url.hostname == "api.rainviewer.com" and mode != "offline":
@@ -31,8 +40,14 @@ def respond(route):
         return route.fulfill(json={"radar": {"past": past}}, headers={"Access-Control-Allow-Origin": "*"})
     if url.hostname == "unidata-nexrad-level2.s3.amazonaws.com":
         now = datetime.now(timezone.utc)
+        site = parse_qs(url.query)["prefix"][0].split("/")[3]
+        if mode == "bad-volume":
+            # Use unseen keys so a valid image cache hit cannot bypass this failure.
+            now -= timedelta(minutes=11)
+        if mode == "stale" and site == "KEVX":
+            now -= timedelta(minutes=40)
         keys = "".join((now - timedelta(minutes=i)).strftime(
-            "<Key>%Y/%m/%d/KEVX/KEVX%Y%m%d_%H%M%S_V06</Key>") for i in (130, 45, 5))
+            f"<Key>%Y/%m/%d/{site}/{site}%Y%m%d_%H%M%S_V06</Key>") for i in (130, 45, 5))
         return route.fulfill(body="<ListBucketResult>" + keys + "</ListBucketResult>",
                              content_type="application/xml", headers={"Access-Control-Allow-Origin": "*"})
     if url.hostname == "api.weather.gov":
@@ -84,6 +99,31 @@ with sync_playwright() as playwright:
     page.evaluate("loadAlertsOverlay()")
     assert counts["api.weather.gov"] == 2
     page.evaluate("fwSetLocation(30.25,-85.65,'Lynn Haven','US')")
+    page.click("[data-mode=radar]")
+    page.wait_for_function("last.label.startsWith('RainViewer')")
+    def move(lon, zoom):
+        page.evaluate("([lon,z])=>map.setView([30.25,lon],z,{animate:false})", [lon, zoom])
+        page.wait_for_timeout(350)
+
+    move(-85.65, 9)
+    page.wait_for_function("last.label.startsWith('Auto HD · KEVX · REF')")
+    move(-85.1, 8)
+    assert page.evaluate("last.label.startsWith('Auto HD · KEVX')")
+    move(-84.35, 10)
+    page.wait_for_function("last.label.startsWith('Auto HD · KTLH')")
+    move(-74, 10)
+    page.wait_for_function("last.label.startsWith('RainViewer')")
+    mode = "stale"
+    move(-85.65, 9)
+    page.wait_for_function("last.label.startsWith('Auto HD · KTLH')")
+    mode = "bad-volume"
+    page.evaluate("fwRefreshRadar()")
+    page.wait_for_function("last.label.startsWith('RainViewer')")
+    mode = "online"
+    page.evaluate("fwRefreshRadar()")
+    page.wait_for_function("last.label.startsWith('Auto HD · KEVX')")
+    move(-85.65, 7)
+    page.wait_for_function("last.label.startsWith('RainViewer')")
     page.click("[data-mode=local]")
     page.wait_for_function("last.label.startsWith('KEVX · REF')")
     assert page.locator("#seek").get_attribute("max") == "1"
@@ -97,6 +137,9 @@ with sync_playwright() as playwright:
     page.wait_for_function("last.label.startsWith('Forecast')")
     assert not page.is_checked("[data-overlay=gibsImerg]")
     assert counts["geo.weather.gc.ca"] > 0
+    move(-85.65, 10)
+    page.wait_for_function("last.label.startsWith('Forecast')")
+    move(-85.65, 7)
     page.locator("#seek").evaluate("s=>{s.value=5;s.dispatchEvent(new Event('input'))}")
     page.wait_for_function("last.index === 5 && last.label.startsWith('Forecast')")
     page.set_viewport_size({"width": 700, "height": 320})

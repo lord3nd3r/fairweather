@@ -28,7 +28,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build libbz2-dev qt6-base-dev
+          sudo apt-get install -y cmake ninja-build libbz2-dev libqt6opengl6-dev qt6-base-dev
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3

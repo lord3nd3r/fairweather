@@ -118,15 +118,21 @@ const Station* lookup(const std::string& id) {
     for (auto& s:stations) if (id==s.id) return &s;
     return nullptr;
 }
-const Station* nearest(double lat, double lon) {
-    const Station* best = nullptr;
-    double limit = std::cos(245000/earth);
-    for (auto& s:stations) {
+std::vector<Candidate> nearby(double lat, double lon) {
+    std::vector<Candidate> result;
+    if (!(std::abs(lat)<=90 && std::abs(lon)<=180)) return result;
+    const double limit = std::cos(245000/earth);
+    for (const auto& s:stations) {
         const double dot = std::sin(lat*rad)*std::sin(s.lat*rad) +
             std::cos(lat*rad)*std::cos(s.lat*rad)*std::cos((lon-s.lon)*rad);
-        if (dot>limit) { best=&s; limit=dot; }
+        if (dot>=limit) result.push_back({&s, earth*std::acos(std::min(1.,dot))/1000});
     }
-    return best;
+    std::sort(result.begin(),result.end(),[](auto a,auto b){return a.km<b.km;});
+    return result;
+}
+const Station* nearest(double lat, double lon) {
+    const auto sites=nearby(lat,lon);
+    return sites.empty()?nullptr:sites.front().site;
 }
 double halfWidth(double lat) { return 256000/earth/std::cos(lat*rad); }
 
@@ -136,6 +142,8 @@ Image render(const Byte* bytes, size_t size, const Station& site,
     Sweep sweep;
     if (unsigned(product)>3 || !sweep.decode(bytes,size,site,product)) return result;
     const auto scale = palette(product,enhanced);
+    // Range kernel in each product's physical units. Never fill missing gates.
+    constexpr float edge[] = {8.f, 5.f, 0.04f, 1.f};
     for (int i=1;i<256;++i) {
         double t = (i-1)*(scale.n-1)/254.0;
         int a=int(t), b=std::min(a+1,scale.n-1);
@@ -164,16 +172,34 @@ Image render(const Byte* bytes, size_t size, const Station& site,
             double r2=east*east+north*north;
             if (r2>0.00165) continue;
             double distance=earth*std::asin(std::sqrt(r2));
-            int bin=(int(std::floor(std::atan2(east,north)*2/rad))+bins)%bins;
-            float v=sweep.rays[bin].at(distance);
+            const double azimuth=std::atan2(east,north)*2/rad+bins;
+            const int bin=int(azimuth)%bins;
+            const auto& ray=sweep.rays[bin];
+            float v=ray.at(distance);
             if (!std::isfinite(v) || (product==Reflectivity && v<(filter?10:-5))) continue;
             if (smooth) {
-                const auto& ray=sweep.rays[bin];
-                float sum=v*2; int weight=2;
-                for (float other:{ray.at(distance-ray.step),ray.at(distance+ray.step),
-                       sweep.rays[(bin+1)%bins].at(distance),sweep.rays[(bin+bins-1)%bins].at(distance)}) {
-                    if (std::isfinite(other) && (product!=Velocity || v*other>=0)) { sum+=other; ++weight; }
-                }
+                // Interpolate between actual neighboring polar samples. Reduce
+                // the weight near sharp gradients and never cross velocity zero.
+                const double dr=(distance-ray.start)/ray.step;
+                const double da=azimuth-std::floor(azimuth)-0.5;
+                const float fr=float(dr-std::round(dr));
+                const int next=(bin+(da<0?bins-1:1))%bins;
+                const double adjacent=distance+(fr<0?-ray.step:ray.step);
+                float sum=0, weight=0;
+                auto add=[&](float other,float spatial) {
+                    if (!std::isfinite(other) || (product==Velocity && v*other<0) ||
+                        (product==Reflectivity && other<(filter?10:-5))) return;
+                    const float delta=std::abs(other-v)/edge[product];
+                    if (delta>=1) return;
+                    const float w=spatial*(1-delta*delta);
+                    sum+=w*other;
+                    weight+=w;
+                };
+                const float a=float(std::abs(da)), r=std::abs(fr);
+                add(v,(1-a)*(1-r));
+                add(ray.at(adjacent),(1-a)*r);
+                add(sweep.rays[next].at(distance),a*(1-r));
+                add(sweep.rays[next].at(adjacent),a*r);
                 v=sum/weight;
             }
             result.indices[y*side+x]=Byte(1+std::round(254*std::clamp((v-scale.low)/(scale.high-scale.low),0.f,1.f)));

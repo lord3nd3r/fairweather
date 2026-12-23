@@ -73,6 +73,9 @@
   #settings label, .row { display:flex; align-items:center; justify-content:space-between; gap:9px; min-height:43px }
   #settings label { border-bottom:1px solid #2a3b50; font-size:14px }
   #settings input[type=checkbox] { width:20px; height:20px }
+  /* Keep the native PNG on a composited layer through Leaflet's zoom transform. */
+  .fw-hd { will-change:transform,opacity; backface-visibility:hidden }
+  .fw-raw { image-rendering:pixelated }
   #timeline { bottom:10px; padding:7px 12px }
   #status { font-weight:600; padding:2px 0; line-height:18px }
   #controls { display:flex; align-items:center; gap:5px }
@@ -97,11 +100,11 @@
 </nav>
 <section class="panel" id="settings" hidden>
   <div class="row"><strong>Radar settings</strong><button id="done">Done</button></div>
-  <label>Radar source<select id="source"><option value="auto">Auto</option><option value="iem">US mosaic</option><option value="rv">RainViewer</option></select></label>
+  <label>Radar source<select id="source"><option value="auto">Auto · HD at zoom 9</option><option value="iem">US mosaic</option><option value="rv">RainViewer</option></select></label>
   <label>Opacity<input id="opacity" type="range" min="10" max="100" value="82"></label>
   <label>Local HD product<select id="product"><option>Reflectivity</option><option>Velocity</option><option>Correlation</option><option>Differential (ZDR)</option></select></label>
   <label>HD reflectivity palette<select id="palette"><option>Classic</option><option>Vivid</option></select></label>
-  <label>Smooth HD data<input id="smooth" type="checkbox"></label>
+  <label>Adaptive smoothing<input id="smooth" type="checkbox" checked></label>
   <label>Hide HD echoes below 10 dBZ<input id="filter" type="checkbox"></label>
   <label>Allow radar with IMERG<input id="combine" type="checkbox"></label>
   <label>Show radar or forecast<input data-overlay="radar" type="checkbox" checked></label>
@@ -111,7 +114,7 @@
   <label>Snow cover<input data-overlay="gibsSnow" type="checkbox"></label>
   <label>Aurora<input data-overlay="aurora" type="checkbox"></label>
   <label>Hazards<input data-overlay="hazards" type="checkbox"></label>
-  <p>Local HD downloads US Level II scans on demand. Playing a full loop can use over 100 MB. Velocity is radial, green toward and red away. Forecasts are hourly model estimates.</p>
+  <p>Auto switches to Local HD at zoom 9 where available. Choose a fixed radar source to avoid downloading Level II scans. Playing a full loop can use over 100 MB. Velocity is radial, green toward and red away. Forecasts are hourly model estimates.</p>
 </section>
 <button id="center" aria-label="Recenter on selected city">◎</button>
 <section class="panel" id="timeline">
@@ -268,6 +271,46 @@
   const el = id => document.getElementById(id);
   let mode = "radar", radarSource = "rainviewer";
   let radarEnabled = true, playing = false, frameIndex = 0;
+  let autoSite=null, closeZoom=false, siteRequest=null, moveTimer, fadeTimer;
+  const failedSites=new Map();
+  const automatic=()=>radarEnabled && mode==="radar" && el("source").value==="auto";
+  const local=()=>mode==="local" || !!autoSite;
+  async function selectSite(force=false) {
+    clearTimeout(moveTimer);
+    if (siteRequest) siteRequest.abort();
+    const request=new AbortController();
+    siteRequest=request;
+    closeZoom=automatic() && map.getZoom()>=(closeZoom?8:9);
+    let next=null;
+    if (closeZoom) {
+      const center=map.getCenter().wrap();
+      const timeout=setTimeout(()=>request.abort(),4000);
+      try {
+        const result=await (await fetch("/station?lat="+center.lat+"&lon="+center.lng,
+          {signal:request.signal})).json();
+        if (result) {
+          const candidates=(result[3] || [result]).slice(0,3)
+            .filter(c=>!(failedSites.get(c[0])>Date.now()));
+          const score=c=>(c[3]||0)-(autoSite && c[0]===autoSite[0]?15000:0);
+          next=candidates.sort((a,b)=>score(a)-score(b))[0] || null;
+        }
+      } catch (_) { /* A missing native bridge still leaves regional coverage. */ }
+      finally { clearTimeout(timeout); }
+    }
+    if (siteRequest!==request) return;
+    siteRequest=null;
+    const changed=(next && next[0])!==(autoSite && autoSite[0]);
+    if (!force && !changed) return;
+    const transitioning=automatic() && (autoSite || next);
+    autoSite=next;
+    loadRadar(transitioning);
+  }
+  function refreshRadar() { return selectSite(true); }
+  map.on("moveend",()=>{
+    if (!automatic()) return;
+    clearTimeout(moveTimer);
+    moveTimer=setTimeout(()=>selectSite(),250);
+  });
   let frames = [], activeLayer = null, previousLayer = null;
   let playTimer, tileTimer, pendingManifest, scrubTimer;
   let radarStatus = "Loading radar…", ready = false, speed = 1;
@@ -286,7 +329,7 @@
 
   function reportStatus() {
     const f = frames[frameIndex];
-    const label = radarEnabled ? radarStatus : "Radar off";
+    const label = radarEnabled ? (autoSite?"Auto HD · ":"")+radarStatus : "Radar off";
     el("status").textContent = label + (ready && f && f.observed ?
       " · " + Math.max(0,Math.floor((Date.now()-f.observed)/60000)) + "m ago" : "");
     el("play").textContent = playing ? "Ⅱ" : "▶";
@@ -295,10 +338,10 @@
     el("seek").max = Math.max(0,frames.length-1);
     el("seek").value = frameIndex;
     const product = options()&3;
-    const legend = legends[mode==="future" ? 4 : mode==="local" ? (product===0 && (options()&4) ? 5 : product) : 0];
+    const legend = legends[mode==="future" ? 4 : local() ? (product===0 && (options()&4) ? 5 : product) : 0];
     el("scale").style.background = "linear-gradient(to right," + legend[0] + ")";
     el("ticks").innerHTML = legend[1].split(" ").map(t=>"<span>"+t+"</span>").join("");
-    el("scale").hidden = el("ticks").hidden = !radarEnabled || mode==="radar";
+    el("scale").hidden = el("ticks").hidden = !radarEnabled || (!local() && mode==="radar");
     el("ticks").style.display = el("ticks").hidden ? "none" : "flex";
     notifyHost("radar_status",{label,count:radarEnabled?frames.length:0,index:frameIndex,playing,source:radarSource});
   }
@@ -307,9 +350,12 @@
     clearTimeout(tileTimer);
     const old = activeLayer;
     activeLayer = null;
-    if (previousLayer) map.removeLayer(previousLayer);
-    previousLayer = keep && ready ? old : null;
-    if (old && !previousLayer) map.removeLayer(old);
+    clearTimeout(fadeTimer);
+    if (!keep || ready) {
+      if (previousLayer) map.removeLayer(previousLayer);
+      previousLayer = keep && ready ? old : null;
+    }
+    if (old && old!==previousLayer) map.removeLayer(old);
     ready = false;
   }
 
@@ -324,6 +370,11 @@
   }
 
   function radarFailed(message) {
+    if (autoSite && automatic() && !playing && (!frames.length || frameIndex===frames.length-1)) {
+      failedSites.set(autoSite[0],Date.now()+240000);
+      selectSite(true);
+      return;
+    }
     stopPlayback();
     detachFrame();
     frames=[]; frameIndex=0;
@@ -334,7 +385,7 @@
   }
 
   async function localFrames(signal) {
-    const site=await (await fetch("/station?lat="+centerLat+"&lon="+centerLon,{signal})).json();
+    const site=autoSite || await (await fetch("/station?lat="+centerLat+"&lon="+centerLon,{signal})).json();
     if (!site) throw new Error("No US radar within 245 km");
     const [id,y,x]=site, lat=y/1e6, lon=x/1e6;
     const width=256000/6371000/Math.cos(lat*Math.PI/180);
@@ -362,13 +413,13 @@
     return scans.sort((a,b)=>a.observed-b.observed);
   }
 
-  async function refreshRadar() {
+  async function loadRadar(transitioning) {
     refreshed=Date.now();
     clearTimeout(scrubTimer);
     if (pendingManifest) pendingManifest.abort();
     pendingManifest=null;
-    stopPlayback(); detachFrame();
-    radarSource=mode==="radar"?"rainviewer":mode;
+    stopPlayback(); detachFrame(!!transitioning);
+    radarSource=local()?"local":mode==="radar"?"rainviewer":mode;
     frames=[]; frameIndex=0;
     radarStatus=mode==="future"?"Loading forecast…":"Loading radar…";
     reportStatus();
@@ -387,8 +438,10 @@
     const timeout=setTimeout(()=>request.abort(),15000);
     try {
       let list;
-      if (mode==="local") {
+      if (local()) {
         list=await localFrames(request.signal);
+        if (autoSite && list.length && Date.now()-list[list.length-1].observed>1800000)
+          throw new Error("Stale scan");
       } else {
         const resp=await fetch("https://api.rainviewer.com/public/weather-maps.json",
           {cache:"no-store",signal:request.signal});
@@ -415,7 +468,7 @@
 
   function showFrame(index) {
     if (!radarEnabled || !frames.length) return;
-    detachFrame(playing);
+    detachFrame(playing || !!previousLayer);
     frameIndex=(index%frames.length+frames.length)%frames.length;
     const f=frames[frameIndex];
     const opts={pane:"fwWeather",opacity:opacity(),maxZoom:18};
@@ -423,7 +476,8 @@
     if (f.key) {
       f.label=f.id+" · "+["REF","VEL","CC","ZDR"][options()&3]+" · "+timeLabel(f.observed);
       layer=L.imageOverlay("/volume/"+f.key+"?options="+options(),f.bounds,
-        {...opts,attribution:"NOAA Level II"});
+        {...opts,className:el("smooth").checked?"fw-hd":"fw-hd fw-raw",
+         opacity:previousLayer?0:opacity(),attribution:"NOAA Level II"});
     } else if (f.time) {
       layer=L.tileLayer.wms("https://geo.weather.gc.ca/geomet",{
         ...opts,version:"1.3.0",layers:"GDPS_15km_PrecipRate",styles:"PRECIPPRTMMH",time:f.time,
@@ -442,8 +496,25 @@
     function success() {
       if (activeLayer!==layer || ready) return;
       clearTimeout(tileTimer);
-      if (previousLayer) map.removeLayer(previousLayer);
-      previousLayer=null;
+      if (previousLayer && f.key && !playing && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const old=previousLayer;
+        layer.getElement().style.transition="opacity 220ms linear";
+        // Commit the starting opacity before asking the compositor to fade.
+        layer.getElement().getBoundingClientRect();
+        layer.setOpacity(opacity());
+        const oldElement=old.getElement ? old.getElement() : old.getContainer?.();
+        if (oldElement) {
+          oldElement.style.transition="opacity 220ms linear";
+          old.setOpacity(0);
+        }
+        fadeTimer=setTimeout(()=>{
+          if (previousLayer===old) { map.removeLayer(old); previousLayer=null; }
+        },240);
+      } else {
+        layer.setOpacity(opacity());
+        if (previousLayer) map.removeLayer(previousLayer);
+        previousLayer=null;
+      }
       ready=true; radarStatus=f.label;
       reportStatus();
     }
@@ -483,7 +554,7 @@
   };
   window.fwSeekFrame=i=>{stopPlayback();showFrame(i);};
   window.fwStepFrame=d=>window.fwSeekFrame(frameIndex+d);
-  window.fwRefreshRadar=()=>{refreshRadar();invalidateSoon();};
+  window.fwRefreshRadar=()=>{failedSites.clear();refreshRadar();invalidateSoon();};
   // Overlay layers
   const overlays = {
     alerts: L.layerGroup(),
@@ -860,7 +931,10 @@
   el("source").onchange=()=>choose("radar");
   el("opacity").oninput=()=>{if(activeLayer) activeLayer.setOpacity(opacity());};
   for (const name of ["product","palette","smooth","filter"]) el(name).onchange=()=>{
-    if (mode==="local" && frames.length) window.fwSeekFrame(frameIndex);
+    if (local() && frames.length) {
+      detachFrame();
+      window.fwSeekFrame(frameIndex);
+    }
     else choose("local");
   };
   el("center").onclick=window.fwRecenter;

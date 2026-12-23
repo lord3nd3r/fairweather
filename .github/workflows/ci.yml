@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build libbz2-dev qt6-base-dev
+          sudo apt-get install -y cmake ninja-build libbz2-dev libqt6opengl6-dev qt6-base-dev
 
       - name: Install Qt 6 (Windows)
         if: runner.os == 'Windows'
@@ -155,6 +155,7 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" "$app"
           xcrun simctl launch "$device" io.github.lord3nd3r.fairweather
+          xcodebuild -project Fairweather.xcodeproj -scheme Fairweather -destination "platform=iOS Simulator,id=$device" -derivedDataPath build -parallel-testing-enabled NO test
       - uses: actions/upload-artifact@v4
         with:
           name: ios-simulator

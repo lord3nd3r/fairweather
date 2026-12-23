@@ -7,7 +7,7 @@
 ### Linux — Debian / Ubuntu (`.deb`)
 
 ```bash
-sudo apt install build-essential cmake ninja-build libbz2-dev qt6-base-dev
+sudo apt install build-essential cmake ninja-build libbz2-dev libqt6opengl6-dev qt6-base-dev
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
@@ -30,7 +30,7 @@ Or install a user-level launcher & icons into `~/.local/share` without `sudo`:
 ### Linux — Fedora / RHEL / openSUSE (`.rpm`)
 
 ```bash
-sudo dnf install gcc-c++ cmake ninja-build qt6-qtbase-devel rpm-build
+sudo dnf install bzip2-devel gcc-c++ cmake ninja-build qt6-qtbase-devel rpm-build
 ./packaging/rpm/build-rpm.sh
 sudo dnf install ./fairweather-1.2.4-1.*.rpm
 ```
@@ -38,7 +38,7 @@ sudo dnf install ./fairweather-1.2.4-1.*.rpm
 ### Linux — Arch Linux (`PKGBUILD`)
 
 ```bash
-sudo pacman -S base-devel cmake ninja qt6-base
+sudo pacman -S bzip2 base-devel cmake ninja qt6-base
 ./packaging/build-source-tarball.sh
 cp fairweather-1.2.4-src.tar.gz packaging/arch/
 cd packaging/arch && makepkg -si
@@ -119,3 +119,7 @@ Select Fairweather and an iPhone or iPad simulator, then Run. For a physical dev
 ## Android radar tests
 
 Install NDK 27.2.12479018 and CMake 3.22.1 via Android Studio. From `android/`, run `./gradlew testDebugUnitTest assembleDebug`. With an emulator or device connected run `./gradlew connectedDebugAndroidTest`. To regenerate the synthetic decoder fixture, run `python3 tests/generate_radar_fixture.py` from the repository root.
+
+## Desktop map rendering
+
+Qt OpenGL Widgets enables accelerated map drawing when a graphics context is available. Set `FAIRWEATHER_SOFTWARE_MAP=1` before launching to use the raster painter. Offscreen tests use the raster painter automatically.

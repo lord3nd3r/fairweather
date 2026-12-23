@@ -5,6 +5,8 @@
 
 namespace radar {
 struct Station { const char* id; double lat, lon; };
+struct Candidate { const Station* site; double km; };
+std::vector<Candidate> nearby(double lat, double lon);
 const Station* nearest(double lat, double lon);
 const Station* lookup(const std::string& id);
 enum Product { Reflectivity, Velocity, Correlation, Differential };

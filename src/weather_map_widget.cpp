@@ -3,6 +3,11 @@
 #include "weather_utils.h"
 
 #include <QDir>
+#include <QGuiApplication>
+#ifdef FW_OPENGL
+#include <QOpenGLWidget>
+#include <QOpenGLContext>
+#endif
 #include <QFile>
 #include <QFileInfo>
 #include <QMouseEvent>
@@ -16,6 +21,19 @@
 namespace fw {
 
 namespace {
+#ifdef FW_OPENGL
+class MapSurface final : public QOpenGLWidget {
+public:
+    std::function<void(QPainter&)> draw;
+    explicit MapSurface(QWidget* owner) : QOpenGLWidget(owner) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+    void paintGL() override {
+        QPainter painter(this);
+        draw(painter);
+    }
+};
+#endif
 constexpr int kTileSize = 256;
 constexpr int kMinZoom = 3;
 constexpr int kMaxZoom = 12;
@@ -30,6 +48,26 @@ WeatherMapWidget::WeatherMapWidget(QWidget* parent)
       m_loopTimer(new QTimer(this)),
       m_overlayExpiryTimer(new QTimer(this)) {
     m_tileClock.start();
+#ifdef FW_OPENGL
+    const auto platform=QGuiApplication::platformName();
+    if (platform!="offscreen" && platform!="minimal" && !qEnvironmentVariableIsSet("FAIRWEATHER_SOFTWARE_MAP")) {
+        QOpenGLContext probe;
+        if (probe.create()) {
+            auto* surface=new MapSurface(this);
+            surface->draw=[this](QPainter& p){paintMap(p);};
+            m_surface=surface;
+        }
+    }
+#endif
+    m_settle.setSingleShot(true);
+    m_settle.setInterval(250);
+    connect(&m_settle,&QTimer::timeout,this,[this]{settleAuto();});
+    connect(this,&WeatherMapWidget::zoomChanged,this,[this]{m_settle.start();});
+    connect(&m_fade,&QTimer::timeout,this,[this]{
+        m_blend=qMin(1.,m_fadeTime.elapsed()/220.);
+        if (m_blend>=1) { m_fade.stop(); m_previous={}; m_previousSite=nullptr; }
+        repaintMap();
+    });
     setMinimumHeight(380);
     setMouseTracking(true);
     setCursor(Qt::OpenHandCursor);
@@ -67,9 +105,13 @@ WeatherMapWidget::WeatherMapWidget(QWidget* parent)
             if (it.value() > kMaxTileRetries) it = m_tileRetries.erase(it);
             else ++it;
         }
-        update();
+        repaintMap();
         if (!isVisible() || !m_radarVisible || m_loopTimer->isActive()) return;
         const auto source = effectiveRadarSource();
+        if (m_radarSource==RadarSource::Auto && m_closeZoom && !m_loopTimer->isActive()) {
+            if (!m_autoStation || m_radarFrameIdx+1>=frameCount()) settleAuto(true);
+            return;
+        }
         if (source == RadarSource::RainViewer) emit rainViewerRefreshNeeded();
         if ((source == RadarSource::Local && m_radarFrameIdx + 1 >= frameCount()) ||
             source == RadarSource::Future) resetTimeline();
@@ -79,13 +121,14 @@ WeatherMapWidget::WeatherMapWidget(QWidget* parent)
 }
 
 void WeatherMapWidget::setCenter(double lat, double lon, int zoom) {
+    m_settle.start();
     m_centerLat = clampLat(lat);
     m_centerLon = qBound(-180.0, lon, 180.0);
     if (zoom >= kMinZoom && zoom <= kMaxZoom) {
         m_zoom = zoom;
         emit zoomChanged(m_zoom);
     }
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::setLocationMarker(double lat, double lon, const QString& label, bool isUS) {
@@ -99,14 +142,14 @@ void WeatherMapWidget::setLocationMarker(double lat, double lon, const QString& 
     m_markerLabel = label;
     m_markerCountryCode = countryCode.trimmed().toUpper();
     m_markerIsUS = (m_markerCountryCode == "US");
-    resetTimeline();
+    settleAuto(true);
 }
 
 void WeatherMapWidget::zoomIn() {
     if (m_zoom < kMaxZoom) {
         m_zoom++;
         emit zoomChanged(m_zoom);
-        update();
+        repaintMap();
     }
 }
 
@@ -114,24 +157,25 @@ void WeatherMapWidget::zoomOut() {
     if (m_zoom > kMinZoom) {
         m_zoom--;
         emit zoomChanged(m_zoom);
-        update();
+        repaintMap();
     }
 }
 
 void WeatherMapWidget::setRadarVisible(bool visible) {
     m_radarVisible = visible;
-    resetTimeline();
+    settleAuto(true);
 }
 
 void WeatherMapWidget::setRadarSource(RadarSource source) {
     m_radarSource = source;
-    resetTimeline();
+    settleAuto(true);
 }
 
 RadarSource WeatherMapWidget::effectiveRadarSource() const {
     if (m_radarSource != RadarSource::Auto) {
         return m_radarSource;
     }
+    if (m_autoStation) return RadarSource::Local;
     if (m_markerCountryCode == "US") return RadarSource::IemNexrad;
     if (m_markerCountryCode == "CA") return RadarSource::EcccWms;
     if (m_markerCountryCode == "DE") return RadarSource::DwdWms;
@@ -145,24 +189,24 @@ void WeatherMapWidget::setRadarLoopPlaying(bool playing) {
 
 void WeatherMapWidget::setSatelliteVisible(bool visible) {
     m_satelliteVisible = visible;
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::setIrCloudsVisible(bool visible) {
     m_irCloudsVisible = visible;
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::setIrCloudsConfig(const QString& layerName, const QString& satLabel, const QString& timeStr) {
     m_irCloudsLayer = layerName;
     m_irCloudsSatLabel = satLabel;
     m_irCloudsTime = timeStr;
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::setMapOverlay(MapOverlayKind kind) {
     m_mapOverlay = kind;
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::setGibsOverlayConfig(MapOverlayKind kind, const QString& layerName, const QString& timeStr) {
@@ -173,12 +217,12 @@ void WeatherMapWidget::setGibsOverlayConfig(MapOverlayKind kind, const QString& 
         m_gibsSnowLayer = layerName;
         m_gibsSnowTime = timeStr;
     }
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::setAuroraForecast(const AuroraForecast& forecast) {
     m_auroraForecast = forecast;
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::setTrackerVisible(TrackerLayer layer, bool visible) {
@@ -189,7 +233,7 @@ void WeatherMapWidget::setTrackerVisible(TrackerLayer layer, bool visible) {
         case TrackerLayer::AlertAreas: m_alertAreasVisible = visible; break;
         case TrackerLayer::Hazards: m_hazardsVisible = visible; break;
     }
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::setTrackerFeatures(TrackerLayer layer, const QVector<MapOverlayFeature>& features) {
@@ -200,13 +244,13 @@ void WeatherMapWidget::setTrackerFeatures(TrackerLayer layer, const QVector<MapO
         case TrackerLayer::AlertAreas: m_alertAreaFeatures = features; break;
         case TrackerLayer::Hazards: m_hazardFeatures = features; break;
     }
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::setRainViewerInfo(const RainViewerInfo& info) {
     m_rainViewer = info;
     emit radarFrameChanged(currentRadarFrameLabel());
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::clearOverlayTileCaches() {
@@ -215,7 +259,8 @@ void WeatherMapWidget::clearOverlayTileCaches() {
     m_tileRetries.clear();
     m_tileRetryPending.clear();
     m_tilePermanentMiss.clear();
-    resetTimeline();
+    m_failedSites.clear();
+    settleAuto(true);
 }
 
 QPointF WeatherMapWidget::lonLatToScreen(double lon, double lat) const {
@@ -308,7 +353,7 @@ QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& ur
                     f.write(bytes);
                 }
             }
-            update();
+            repaintMap();
         } else {
             // Undecodable body (e.g. truncated or an error document); treat as transient.
             scheduleTileRetry(cacheKey, reply);
@@ -336,7 +381,7 @@ void WeatherMapWidget::scheduleTileRetry(const QString& cacheKey, QNetworkReply*
     m_tileRetryPending.insert(cacheKey);
     QTimer::singleShot(1500 * attempt, this, [this, cacheKey]() {
         m_tileRetryPending.remove(cacheKey);
-        update(); // re-requests the tile if it is still visible
+        repaintMap(); // re-requests the tile if it is still visible
     });
 }
 
@@ -418,6 +463,7 @@ void WeatherMapWidget::drawTrackerLayer(QPainter& p, TrackerLayer layer) {
             for (const auto& pt : poly.outer) {
                 outerScr.append(lonLatToScreen(pt.x(), pt.y()));
             }
+            if (!outerScr.boundingRect().intersects(QRectF(rect()).adjusted(-8,-8,8,8))) continue;
             path.addPolygon(outerScr);
             path.closeSubpath();
 
@@ -444,11 +490,13 @@ void WeatherMapWidget::drawTrackerLayer(QPainter& p, TrackerLayer layer) {
                 scr.append(lonLatToScreen(pt.x(), pt.y()));
             }
             p.setBrush(Qt::NoBrush);
+            if (!scr.boundingRect().adjusted(-8,-8,8,8).intersects(rect())) continue;
             p.drawPolyline(scr);
         }
 
         for (const auto& pt : f.points) {
             QPointF scr = lonLatToScreen(pt.x(), pt.y());
+            if (!QRectF(rect()).adjusted(-200,-12,12,12).contains(scr)) continue;
             p.setBrush(f.fillColor);
             p.setPen(QPen(f.strokeColor, 2.0));
             p.drawEllipse(scr, 8, 8);
@@ -580,8 +628,23 @@ void WeatherMapWidget::drawAttributionHud(QPainter& p) {
     p.restore();
 }
 
+void WeatherMapWidget::repaintMap() {
+    if (m_surface) m_surface->update();
+    else update();
+}
+
+void WeatherMapWidget::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    if (m_surface) m_surface->setGeometry(rect());
+}
+
 void WeatherMapWidget::paintEvent(QPaintEvent*) {
+    if (m_surface) return;
     QPainter p(this);
+    paintMap(p);
+}
+
+void WeatherMapWidget::paintMap(QPainter& p) {
     p.fillRect(rect(), m_darkMap ? QColor("#182330") : QColor(206, 224, 242));
     if (m_darkMap) {
         drawTileLayer(p, "esriBase", m_zoom, 1, true, [](int z,int x,int y) {
@@ -636,6 +699,14 @@ void WeatherMapWidget::paintEvent(QPaintEvent*) {
     if (m_radarVisible) {
         const RadarSource src = effectiveRadarSource();
         if (src == RadarSource::Local) {
+            if (m_autoStation && m_previous.isNull() && (m_handoff || m_blend<1)) {
+                // Keep live regional coverage during the initial station download.
+                drawTileLayer(p,m_iemFrames.last(),qMin(m_zoom,10),m_opacity*(m_image.isNull()?1.:1.-m_blend),
+                    false,[](int z,int x,int y) {
+                    return QUrl(QString("https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/%1/%2/%3.png")
+                        .arg(z).arg(x).arg(y));
+                });
+            }
             drawLocal(p);
         } else if (src == RadarSource::Future) {
             drawForecast(p);
@@ -726,11 +797,12 @@ void WeatherMapWidget::mouseMoveEvent(QMouseEvent* event) {
     double cy = latToTileY(m_centerLat, m_zoom) * kTileSize - delta.y();
     m_centerLon = qBound(-180.0, tileXToLon(cx / kTileSize, m_zoom), 180.0);
     m_centerLat = clampLat(tileYToLat(cy / kTileSize, m_zoom));
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton) return;
+    if (m_dragMoved) m_settle.start();
     m_dragging = false;
     setCursor(Qt::OpenHandCursor);
 
@@ -788,7 +860,7 @@ void WeatherMapWidget::wheelEvent(QWheelEvent* event) {
     m_centerLat = clampLat(tileYToLat(cy / kTileSize, m_zoom));
 
     emit zoomChanged(m_zoom);
-    update();
+    repaintMap();
     event->accept();
 }
 

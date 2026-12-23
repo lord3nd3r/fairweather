@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+- Switch Auto to Local HD on zoom, follow the map center, and fall back to regional coverage when nearby scans are stale or missing.
+- Add edge-aware radar smoothing, station transitions, OpenGL map drawing on supported desktops and composited mobile radar layers.
+
 - Add Local HD NEXRAD Level II radar with four products, scan age, playback controls and dark maps.
 - Add six hours of hourly GDPS Futurecast and prevent accidental overlap with satellite precipitation.
 - Improve Android radar mode changes and add native decoder and WebView regression tests.

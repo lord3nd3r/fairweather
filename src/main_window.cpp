@@ -650,7 +650,7 @@ void MainWindow::setupRadarTab() {
     auto* mapRadLbl = new QLabel("Radar:");
     mapRadLbl->setStyleSheet("font-weight: bold;");
     m_mapRadarSourceCombo = new QComboBox();
-    m_mapRadarSourceCombo->addItem("Auto (Regional)", static_cast<int>(RadarSource::Auto));
+    m_mapRadarSourceCombo->addItem("Auto · HD at zoom 9", static_cast<int>(RadarSource::Auto));
     m_mapRadarSourceCombo->addItem("Local HD · Level II", static_cast<int>(RadarSource::Local));
     m_mapRadarSourceCombo->addItem("Futurecast · 6 hours", static_cast<int>(RadarSource::Future));
     m_mapRadarSourceCombo->addItem("US — IEM NEXRAD", static_cast<int>(RadarSource::IemNexrad));
@@ -779,7 +779,8 @@ void MainWindow::setupRadarTab() {
     product->addItems({"Reflectivity (dBZ)","Radial velocity (m/s)","Correlation coefficient","Differential reflectivity"});
     auto* palette = new QComboBox();
     palette->addItems({"Classic","Vivid"});
-    auto* smooth = new QCheckBox("Smooth");
+    auto* smooth = new QCheckBox("Adaptive smoothing");
+    smooth->setChecked(true);
     auto* filter = new QCheckBox("Hide below 10 dBZ");
     hdRow->addWidget(product);
     hdRow->addWidget(palette);

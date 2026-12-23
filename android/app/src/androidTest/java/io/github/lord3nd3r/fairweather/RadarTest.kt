@@ -49,6 +49,19 @@ class RadarTest {
         repeat(2) {
             compose.onNodeWithText("Radar").performClick()
             compose.waitUntil(20000) { eval("typeof window.fwSetLocation === 'function'") == "true" }
+            // Hold the external manifest so this test exercises the native
+            // station bridge without downloading real volumes on every CI run.
+            eval("""
+                const original = window.fetch;
+                window.fetch=(url,opts)=>String(url).includes('nexrad-level2') ?
+                    new Promise(()=>{}) : original(url,opts);
+                map.setView([30.25,-85.65],9,{animate:false}); true
+            """)
+            compose.waitUntil(10000) { eval("autoSite?.[0] === 'KEVX'") == "true" }
+            eval("map.setView([30.4,-84.35],10,{animate:false}); true")
+            compose.waitUntil(10000) { eval("autoSite?.[0] === 'KTLH'") == "true" }
+            eval("map.setZoom(7,{animate:false}); true")
+            compose.waitUntil(10000) { eval("autoSite === null") == "true" }
             assertEquals("true", eval("""
                 document.querySelector('[data-mode=future]').click();
                 document.getElementById('seek').max === '5'

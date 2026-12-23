@@ -34,6 +34,11 @@ add_library(fairweather_core STATIC
 
 target_include_directories(fairweather_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(fairweather_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent level2)
+find_package(Qt6 QUIET COMPONENTS OpenGLWidgets)
+if(TARGET Qt6::OpenGLWidgets)
+    target_link_libraries(fairweather_core PRIVATE Qt6::OpenGLWidgets)
+    target_compile_definitions(fairweather_core PRIVATE FW_OPENGL)
+endif()
 target_compile_definitions(fairweather_core PUBLIC _USE_MATH_DEFINES)
 if(MSVC)
     target_compile_options(fairweather_core PRIVATE /W4 /utf-8)

@@ -53,7 +53,7 @@ QString WeatherMapWidget::currentRadarFrameLabel() const {
     switch (effectiveRadarSource()) {
         case RadarSource::Local: {
             if (!m_station) return "No WSR-88D within 245 km";
-            const QString id = QString::fromLatin1(m_station->id);
+            const QString id = (m_autoStation ? QString("Auto HD · ") : QString()) + QString::fromLatin1(m_station->id);
             if (!m_scanStatus.isEmpty()) return id + " · " + m_scanStatus;
             if (m_scans.isEmpty()) return id + " · No recent scans";
             return id + " · " + timestamp(m_scans.at(m_radarFrameIdx).timestamp);
@@ -72,6 +72,57 @@ QString WeatherMapWidget::currentRadarFrameLabel() const {
     }
 }
 
+void WeatherMapWidget::settleAuto(bool force) {
+    m_settle.stop();
+    const bool automatic=m_radarVisible && m_radarSource==RadarSource::Auto;
+    m_closeZoom=automatic && m_zoom>=(m_closeZoom?8:9);
+    const radar::Station* next=nullptr;
+    if (m_closeZoom) {
+        double best=1e6;
+        int rank=0;
+        for (const auto& candidate:radar::nearby(m_centerLat,m_centerLon)) {
+            if (++rank>3) break;
+            if (m_failedSites.value(candidate.site->id)>m_tileClock.elapsed()) continue;
+            const double score=candidate.km-(candidate.site==m_autoStation?15.:0.);
+            if (score<best) { next=candidate.site; best=score; }
+        }
+    }
+    if (!force && next==m_autoStation) return;
+    m_fade.stop();
+    m_blend=1;
+    if (next && m_autoStation && !m_image.isNull()) {
+        m_previous=m_image;
+        m_previousSite=m_autoStation;
+    } else if (!next || !m_autoStation) {
+        m_previous={};
+        m_previousSite=nullptr;
+    }
+    m_handoff=next!=nullptr;
+    m_autoStation=next;
+    resetTimeline();
+    if (automatic && !next && effectiveRadarSource()==RadarSource::RainViewer && !m_rainViewer.valid)
+        emit rainViewerRefreshNeeded();
+}
+
+bool WeatherMapWidget::tryNextStation() {
+    if (!m_autoStation || m_radarFrameIdx+1<frameCount() || m_loopTimer->isActive()) return false;
+    m_failedSites.insert(m_autoStation->id,m_tileClock.elapsed()+240000);
+    settleAuto();
+    return true;
+}
+
+void WeatherMapWidget::startFade() {
+    if (!m_handoff) return;
+    m_handoff=false;
+    if (m_image.isNull() || m_loopTimer->isActive() || m_radarFrameIdx+1<frameCount()) {
+        m_previous={};
+        return;
+    }
+    m_blend=0;
+    m_fadeTime.start();
+    m_fade.start(16);
+}
+
 void WeatherMapWidget::resetTimeline() {
     const int generation = ++m_generation;
     m_loopTimer->stop();
@@ -82,22 +133,23 @@ void WeatherMapWidget::resetTimeline() {
     m_scans.clear();
     m_reference = QDateTime::currentDateTimeUtc();
     m_radarFrameIdx = effectiveRadarSource()==RadarSource::IemNexrad ? int(m_iemFrames.size())-1 : 0;
-    m_station = m_hasMarker ? radar::nearest(m_markerLat, m_markerLon) : nullptr;
+    m_station = m_autoStation ? m_autoStation : m_hasMarker ? radar::nearest(m_markerLat, m_markerLon) : nullptr;
     m_scanStatus = "Checking scans…";
     emit radarFrameChanged(currentRadarFrameLabel());
-    update();
+    repaintMap();
     if (!m_station || !m_radarVisible || effectiveRadarSource()!=RadarSource::Local) return;
 
     const QString id = QString::fromLatin1(m_station->id);
     const auto earliest = m_reference.addSecs(-7200);
     QList<QDate> dates{m_reference.date()};
     if (earliest.date()!=dates.first()) dates.append(earliest.date());
+    auto scans=std::make_shared<QVector<Scan>>();
     auto remaining = std::make_shared<int>(dates.size());
     for (const auto& day:dates) {
         const QString prefix = day.toString("yyyy/MM/dd/") + id + "/";
         auto* reply = m_nam->get(radarRequest("?list-type=2&prefix=" + prefix));
         attachResponseSizeGuard(reply,kMaxJsonResponseBytes);
-        connect(reply,&QNetworkReply::finished,this,[this,reply,generation,earliest,prefix,id,remaining] {
+        connect(reply,&QNetworkReply::finished,this,[this,reply,generation,earliest,prefix,id,remaining,scans] {
             reply->deleteLater();
             if (generation!=m_generation) return;
             QByteArray data;
@@ -111,12 +163,15 @@ void WeatherMapWidget::resetTimeline() {
                     const auto match = pattern.match(key);
                     if (!match.hasMatch()) continue;
                     auto t = QDateTime::fromString(match.captured(1)+" UTC","yyyyMMdd_HHmmss t");
-                    if (t.isValid() && t>=earliest && t<=m_reference) m_scans.append({t.toUTC(),key});
+                    if (t.isValid() && t>=earliest && t<=m_reference) scans->append({t.toUTC(),key});
                 }
             }
             if (--*remaining) return;
+            m_scans=std::move(*scans);
             std::sort(m_scans.begin(),m_scans.end(),[](const Scan& a,const Scan& b){return a.timestamp<b.timestamp;});
             m_scanStatus.clear();
+            if (m_autoStation && (m_scans.isEmpty() || m_scans.last().timestamp.secsTo(QDateTime::currentDateTimeUtc())>1800)
+                && tryNextStation()) return;
             if (!m_scans.isEmpty()) seek(int(m_scans.size())-1);
             else emit radarFrameChanged(currentRadarFrameLabel());
         });
@@ -126,6 +181,11 @@ void WeatherMapWidget::resetTimeline() {
 void WeatherMapWidget::setLocalOptions(int options) {
     if (m_options==options) return;
     m_options=options;
+    // Product changes must never crossfade different physical quantities.
+    m_previous={};
+    m_fade.stop();
+    m_blend=1;
+    m_handoff=false;
     if (effectiveRadarSource()==RadarSource::Local && !m_scans.isEmpty()) {
         m_image={};
         seek(m_radarFrameIdx);
@@ -137,7 +197,7 @@ void WeatherMapWidget::seek(int index) {
     m_radarFrameIdx=index;
     if (effectiveRadarSource()==RadarSource::Local) loadScan();
     emit radarFrameChanged(currentRadarFrameLabel());
-    update();
+    repaintMap();
 }
 
 void WeatherMapWidget::advanceRadarFrame() {
@@ -158,6 +218,7 @@ void WeatherMapWidget::loadScan() {
     m_busy=false;
     if (auto* image=m_rendered.object(cacheKey)) {
         m_image=*image;
+        startFade();
         return;
     }
     m_busy=true;
@@ -171,10 +232,16 @@ void WeatherMapWidget::loadScan() {
             m_image=watcher->result();
             m_busy=false;
             m_scanStatus.clear();
-            if (m_image.isNull()) m_scanStatus="Product unavailable";
-            else m_rendered.insert(cacheKey,new QImage(m_image));
+            if (m_image.isNull()) {
+                if (tryNextStation()) return;
+                m_scanStatus="Product unavailable";
+            }
+            else {
+                m_rendered.insert(cacheKey,new QImage(m_image));
+                startFade();
+            }
             emit radarFrameChanged(currentRadarFrameLabel());
-            update();
+            repaintMap();
         });
         watcher->setFuture(QtConcurrent::run([bytes,site=m_station,options=m_options] {
             return decode(bytes,site,options);
@@ -189,11 +256,12 @@ void WeatherMapWidget::loadScan() {
         if (generation!=m_generation) return;
         QByteArray bytes;
         if (reply->error() || !readBoundedReply(reply,volumeLimit,bytes)) {
+            if (tryNextStation()) return;
             m_scanStatus="Scan unavailable";
             m_image={};
             m_busy=false;
             emit radarFrameChanged(currentRadarFrameLabel());
-            update();
+            repaintMap();
             return;
         }
         m_volumes.insert(key,new QByteArray(bytes),int(bytes.size()/1024)+1);
@@ -202,16 +270,20 @@ void WeatherMapWidget::loadScan() {
 }
 
 void WeatherMapWidget::drawLocal(QPainter& p) {
-    if (!m_station || m_image.isNull()) return;
-    auto center=lonLatToScreen(m_station->lon,m_station->lat);
-    const double world=256.*(1<<m_zoom);
-    center.setX(width()/2.+std::remainder(center.x()-width()/2.,world));
-    double r=world*radar::halfWidth(m_station->lat)/(2*M_PI);
-    p.save();
-    p.setOpacity(m_opacity);
-    p.setRenderHint(QPainter::SmoothPixmapTransform, m_options&8);
-    p.drawImage(QRectF(center.x()-r,center.y()-r,2*r,2*r),m_image);
-    p.restore();
+    auto draw=[&](const radar::Station* station,const QImage& image,double opacity) {
+        if (!station || image.isNull() || opacity<=0) return;
+        auto center=lonLatToScreen(station->lon,station->lat);
+        const double world=256.*(1<<m_zoom);
+        center.setX(width()/2.+std::remainder(center.x()-width()/2.,world));
+        double r=world*radar::halfWidth(station->lat)/(2*M_PI);
+        p.save();
+        p.setOpacity(m_opacity*opacity);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, m_options&8);
+        p.drawImage(QRectF(center.x()-r,center.y()-r,2*r,2*r),image);
+        p.restore();
+    };
+    draw(m_previousSite,m_previous,m_image.isNull()?1.:1.-m_blend);
+    draw(m_station,m_image,m_blend);
 }
 
 void WeatherMapWidget::drawForecast(QPainter& p) {
