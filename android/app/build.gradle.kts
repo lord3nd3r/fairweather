@@ -4,7 +4,7 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val appVersionName = (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.2.3"
+val appVersionName = (findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.2.4"
 val computedVersionCode = run {
     val overrideCode = (findProperty("versionCode") as String?)?.toIntOrNull()
     if (overrideCode != null) {

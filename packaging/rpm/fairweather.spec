@@ -1,5 +1,5 @@
 Name:           fairweather
-Version:        1.2.3
+Version:        1.2.4
 Release:        1%{?dist}
 Summary:        Native desktop weather client with interactive radar map and storm trackers
 License:        MIT
@@ -42,6 +42,9 @@ cp %{_sourcedir}/fairweather-%{version}/README.md ./README.md
 %{_datadir}/metainfo/io.github.fairweather.Fairweather.metainfo.xml
 
 %changelog
+* Wed Dec 23 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.4-1
+- Fix alternating table row colors in dark and light themes, and keep live radar tiles fresh.
+
 * Mon Dec 21 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.3-1
 - Fix the Android radar basemap and overlays, and improve weather reliability on Android and desktop.
 
