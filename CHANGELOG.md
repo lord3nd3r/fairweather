@@ -4,11 +4,10 @@ All notable changes to Fairweather are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.2.5 - 2026-12-23
 
 - Switch Auto to Local HD on zoom, follow the map center, and fall back to regional coverage when nearby scans are stale or missing.
 - Add edge-aware radar smoothing, station transitions, OpenGL map drawing on supported desktops and composited mobile radar layers.
-
 - Add Local HD NEXRAD Level II radar with four products, scan age, playback controls and dark maps.
 - Add six hours of hourly GDPS Futurecast and prevent accidental overlap with satellite precipitation.
 - Improve Android radar mode changes and add native decoder and WebView regression tests.
@@ -167,6 +166,7 @@ First published release. It includes the initial Fairweather desktop app (v0.1.0
 - **Desktop icons:** Hicolor start menu icons (PNG and SVG).
 - **Cross-platform packaging:** Linux (.deb, .rpm, Arch, AppImage, source tarball), Windows (portable ZIP and installer), and macOS (DMG), with GitHub Actions CI and release builds.
 
+[1.2.5]: https://github.com/lord3nd3r/fairweather/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/lord3nd3r/fairweather/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/lord3nd3r/fairweather/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/lord3nd3r/fairweather/compare/v1.2.1...v1.2.2

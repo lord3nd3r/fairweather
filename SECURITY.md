@@ -10,6 +10,7 @@ This document summarizes Fairweather's data handling, automated security scannin
 
 | Version / Branch | Security Updates |
 | --- | --- |
+| `v1.2.5` | Development build (contains all security fixes below) |
 | `v1.2.4` / `main` | Supported (contains all security fixes below) |
 | `v1.2.3` | Superseded by `v1.2.4` (contains all security fixes below) |
 | `v1.2.2` | Superseded by `v1.2.3` (contains all security fixes below) |

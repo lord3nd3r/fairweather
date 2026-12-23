@@ -16,8 +16,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.lord3nd3r.fairweather
-        MARKETING_VERSION: "1.2.4"
-        CURRENT_PROJECT_VERSION: 10204
+        MARKETING_VERSION: "1.2.5"
+        CURRENT_PROJECT_VERSION: 10205
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_OBJC_BRIDGING_HEADER: Fairweather/Bridge.h

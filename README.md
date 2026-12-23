@@ -2,11 +2,11 @@
 
 [![Donate - Cash App](https://img.shields.io/badge/Donate-Cash%20App-00d632?style=for-the-badge&logo=cashapp&logoColor=white)](https://3nd3r.net/cashapp) [![Donate - Venmo](https://img.shields.io/badge/Donate-Venmo-008cff?style=for-the-badge&logo=venmo&logoColor=white)](https://3nd3r.net/venmo) [![Donate - BTC](https://img.shields.io/badge/Donate-BTC-f7931a?style=for-the-badge&logo=bitcoin&logoColor=white)](https://3nd3r.net/btc)
 
-Fairweather (v1.2.4) is a native cross-platform desktop weather application built with C++17 and Qt 6 for **Linux**, **macOS**, and **Windows**. It uses original code, original procedural vector icons, and free public weather data sources requiring no API key.
+Fairweather (v1.2.5) is a native cross-platform desktop weather application built with C++17 and Qt 6 for **Linux**, **macOS**, and **Windows**. It uses original code, original procedural vector icons, and free public weather data sources requiring no API key.
 
 **[Download the latest published Fairweather build from GitHub Releases](https://github.com/lord3nd3r/fairweather/releases/latest)**, with packages for Linux, Windows, and macOS, plus the Android APK.
 
-## Radar preview
+## Radar in 1.2.5
 
 - Leave **Auto** selected and zoom into a storm. At zoom 9 the map looks for Local HD at the center of the view. Zoom out to 7 to return to regional radar. Panning picks a closer station when it is at least 15 km closer, keeping the previous image until the replacement loads. Auto tries up to three sites within 245 km and skips scans older than 30 minutes. If all fail, it returns to regional coverage. Choose a fixed source to avoid automatic downloads. Futurecast stays selected at every zoom.
 - **Adaptive smoothing** uses nearby radar gates with similar readings. Turn it off to see the unfiltered projection. The 2048 × 2048 image covers approximately 512 km, or about 250 m per pixel near the station. Actual radar detail varies with range. Zooming further magnifies the available observations.

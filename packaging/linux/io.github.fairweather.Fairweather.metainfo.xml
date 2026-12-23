@@ -22,6 +22,11 @@
     <category>Utility</category>
   </categories>
   <releases>
+    <release version="1.2.5" date="2026-12-23">
+      <description>
+        <p>Zoom in for automatic Local HD radar with adaptive smoothing and station switching. Futurecast shows six hourly precipitation forecasts.</p>
+      </description>
+    </release>
     <release version="1.2.4" date="2026-12-23">
       <description>
         <p>Fixes alternating table rows in the dark and light themes, which could show light text on white rows in the 7-day forecast, All Locations, and Mars tables in dark mode. Also keeps live radar fresh by expiring cached radar tiles after 5 minutes, clearing them on refresh, and retrying tiles that fail to load.</p>
