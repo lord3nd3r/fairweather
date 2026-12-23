@@ -1301,6 +1301,12 @@ void MainWindow::onRefreshActiveClicked() {
     if (m_tabs->currentIndex() == m_tabRadar && m_radarSubTabs && m_radarSubTabs->currentIndex() == 1) {
         onRefreshRadarClicked();
     }
+    if (m_mapWidget) {
+        m_mapWidget->clearOverlayTileCaches();
+    }
+    if (m_trackerClient) {
+        m_trackerClient->fetchRainViewerMetadata();
+    }
 }
 
 void MainWindow::onRefreshAllClicked() {
@@ -1309,6 +1315,13 @@ void MainWindow::onRefreshAllClicked() {
         QString("Refreshing %1 location(s)...").arg(m_settings.locations.size()));
     for (const auto& loc : m_settings.locations) {
         m_client->fetchWeather(loc);
+    }
+    // Also refresh live map radar/overlay tiles so auto-refresh and Refresh All never leave stale radar.
+    if (m_mapWidget) {
+        m_mapWidget->clearOverlayTileCaches();
+    }
+    if (m_trackerClient) {
+        m_trackerClient->fetchRainViewerMetadata();
     }
 }
 

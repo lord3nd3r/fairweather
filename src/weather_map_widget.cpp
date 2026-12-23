@@ -19,13 +19,17 @@ namespace {
 constexpr int kTileSize = 256;
 constexpr int kMinZoom = 3;
 constexpr int kMaxZoom = 12;
+constexpr qint64 kOverlayTileTtlMs = 5 * 60 * 1000; // live radar/overlay tiles expire after 5 minutes
+constexpr int kMaxTileRetries = 2;
 } // namespace
 
 WeatherMapWidget::WeatherMapWidget(QWidget* parent)
     : QWidget(parent),
       m_nam(new QNetworkAccessManager(this)),
       m_tileCache(600),
-      m_loopTimer(new QTimer(this)) {
+      m_loopTimer(new QTimer(this)),
+      m_overlayExpiryTimer(new QTimer(this)) {
+    m_tileClock.start();
     setMinimumHeight(380);
     setMouseTracking(true);
     setCursor(Qt::OpenHandCursor);
@@ -50,19 +54,27 @@ WeatherMapWidget::WeatherMapWidget(QWidget* parent)
     m_radarFrameIdx = m_iemFrames.size() - 1;
 
     m_reference = QDateTime::currentDateTimeUtc();
-    auto* refresh = new QTimer(this);
-    connect(refresh, &QTimer::timeout, this, [this] {
-        if (!isVisible() || !m_radarVisible || m_loopTimer->isActive()) return;
-        const auto source = effectiveRadarSource();
-        if (source == RadarSource::Local && m_radarFrameIdx + 1 < frameCount()) return;
-        if (source == RadarSource::RainViewer) emit rainViewerRefreshNeeded();
-        clearOverlayTileCaches();
-    });
-    refresh->start(300000);
     auto* clock = new QTimer(this);
     connect(clock, &QTimer::timeout, this, [this] { emit radarFrameChanged(currentRadarFrameLabel()); });
     clock->start(30000);
     m_loopTimer->setInterval(900);
+    // Repaint periodically so live radar/overlay tiles past their TTL are refetched
+    // even when the map sits idle and no refresh is triggered.
+    m_overlayExpiryTimer->setInterval(static_cast<int>(kOverlayTileTtlMs));
+    connect(m_overlayExpiryTimer, &QTimer::timeout, this, [this]() {
+        // Give tiles that exhausted their retries another chance.
+        for (auto it = m_tileRetries.begin(); it != m_tileRetries.end();) {
+            if (it.value() > kMaxTileRetries) it = m_tileRetries.erase(it);
+            else ++it;
+        }
+        update();
+        if (!isVisible() || !m_radarVisible || m_loopTimer->isActive()) return;
+        const auto source = effectiveRadarSource();
+        if (source == RadarSource::RainViewer) emit rainViewerRefreshNeeded();
+        if ((source == RadarSource::Local && m_radarFrameIdx + 1 >= frameCount()) ||
+            source == RadarSource::Future) resetTimeline();
+    });
+    m_overlayExpiryTimer->start();
     connect(m_loopTimer, &QTimer::timeout, this, &WeatherMapWidget::advanceRadarFrame);
 }
 
@@ -200,7 +212,9 @@ void WeatherMapWidget::setRainViewerInfo(const RainViewerInfo& info) {
 void WeatherMapWidget::clearOverlayTileCaches() {
     // Clear memory cache so radar/satellite tiles refresh; OSM tiles reload instantly from disk cache
     m_tileCache.clear();
-    m_failedTiles.clear();
+    m_tileRetries.clear();
+    m_tileRetryPending.clear();
+    m_tilePermanentMiss.clear();
     resetTimeline();
 }
 
@@ -221,8 +235,15 @@ QPointF WeatherMapWidget::screenToLonLat(const QPointF& pos) const {
 }
 
 QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& url, bool diskCache) {
-    if (QPixmap* cached = m_tileCache.object(cacheKey)) {
-        return *cached;
+    const qint64 nowMs = m_tileClock.elapsed();
+    QPixmap stale;
+    if (CachedTile* cached = m_tileCache.object(cacheKey)) {
+        // Disk-backed (OSM) tiles never expire here; live overlay tiles expire after the TTL.
+        if (diskCache || cached->diskBacked || nowMs - cached->fetchedMs < kOverlayTileTtlMs) {
+            return cached->pixmap;
+        }
+        // Expired: keep drawing the old tile while a fresh one is fetched.
+        stale = cached->pixmap;
     }
 
     QString diskPath;
@@ -231,20 +252,25 @@ QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& ur
         if (QFile::exists(diskPath)) {
             QPixmap pm;
             if (pm.load(diskPath)) {
-                m_tileCache.insert(cacheKey, new QPixmap(pm));
+                m_tileCache.insert(cacheKey, new CachedTile{pm, nowMs, true});
                 return pm;
             }
         }
     }
 
     if (!url.isValid() || url.scheme().compare("https", Qt::CaseInsensitive) != 0) {
-        return QPixmap();
+        return stale;
     }
     if (!isAllowedTileUrl(url)) {
-        return QPixmap();
+        return stale;
     }
-    if (m_inFlight.contains(cacheKey) || m_failedTiles.contains(cacheKey)) {
-        return QPixmap();
+    if (m_inFlight.contains(cacheKey) || m_tileRetryPending.contains(cacheKey) ||
+        m_tilePermanentMiss.contains(cacheKey)) {
+        return stale;
+    }
+    if (m_tileRetries.value(cacheKey, 0) > kMaxTileRetries) {
+        // Gave up (permanent error or retries exhausted); wait for a refresh or expiry sweep.
+        return stale;
     }
     m_inFlight.insert(cacheKey);
 
@@ -259,11 +285,19 @@ QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& ur
     connect(reply, &QNetworkReply::finished, this, [this, reply, cacheKey, diskCache, diskPath]() {
         reply->deleteLater();
         m_inFlight.remove(cacheKey);
+        if (reply->error() != QNetworkReply::NoError) {
+            scheduleTileRetry(cacheKey, reply);
+            return;
+        }
         QByteArray bytes;
+        if (!readBoundedReply(reply, kMaxTileResponseBytes, bytes)) {
+            scheduleTileRetry(cacheKey, reply);
+            return;
+        }
         QPixmap pm;
-        if (reply->error() == QNetworkReply::NoError &&
-            readBoundedReply(reply, kMaxTileResponseBytes, bytes) && pm.loadFromData(bytes)) {
-            m_tileCache.insert(cacheKey, new QPixmap(pm));
+        if (pm.loadFromData(bytes)) {
+            m_tileCache.insert(cacheKey, new CachedTile{pm, m_tileClock.elapsed(), diskCache});
+            m_tileRetries.remove(cacheKey);
             if (diskCache && !diskPath.isEmpty()) {
                 QDir().mkpath(QFileInfo(diskPath).absolutePath());
                 QFile f(diskPath);
@@ -276,12 +310,34 @@ QPixmap WeatherMapWidget::fetchOrGetTile(const QString& cacheKey, const QUrl& ur
             }
             update();
         } else {
-            m_failedTiles.insert(cacheKey);
-            update();
+            // Undecodable body (e.g. truncated or an error document); treat as transient.
+            scheduleTileRetry(cacheKey, reply);
         }
     });
 
-    return QPixmap();
+    return stale;
+}
+
+void WeatherMapWidget::scheduleTileRetry(const QString& cacheKey, QNetworkReply* reply) {
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const bool permanent = status >= 400 && status < 500 && status != 408 && status != 429;
+    const int attempts = m_tileRetries.value(cacheKey, 0);
+    if (permanent) {
+        m_tilePermanentMiss.insert(cacheKey);
+        m_tileRetries.remove(cacheKey);
+        return;
+    }
+    if (attempts >= kMaxTileRetries) {
+        m_tileRetries.insert(cacheKey, kMaxTileRetries + 1);
+        return;
+    }
+    const int attempt = attempts + 1;
+    m_tileRetries.insert(cacheKey, attempt);
+    m_tileRetryPending.insert(cacheKey);
+    QTimer::singleShot(1500 * attempt, this, [this, cacheKey]() {
+        m_tileRetryPending.remove(cacheKey);
+        update(); // re-requests the tile if it is still visible
+    });
 }
 
 void WeatherMapWidget::drawTileLayer(QPainter& p, const QString& layerId, int tileZoom, double opacity,

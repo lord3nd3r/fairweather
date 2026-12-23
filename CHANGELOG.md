@@ -4,12 +4,21 @@ All notable changes to Fairweather are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
-## 1.2.4 (unreleased)
+## Unreleased
 
 - Add Local HD NEXRAD Level II radar with four products, scan age, playback controls and dark maps.
 - Add six hours of hourly GDPS Futurecast and prevent accidental overlap with satellite precipitation.
 - Improve Android radar mode changes and add native decoder and WebView regression tests.
 - Add an iOS 17 preview with forecasts, saved locations, alerts and radar.
+
+## [1.2.4](https://github.com/lord3nd3r/fairweather/releases/tag/v1.2.4) - 2026-12-23
+
+### Fixed
+
+- **Table row colors:** Set explicit alternating row, selection, and corner button colors for the Midnight Slate (dark) and Clear Sky (light) themes, so the 7-day forecast, All Locations, and Mars tables no longer inherit the OS palette. This fixes every other row showing light text on a white background in dark mode.
+- **Stale radar tiles:** Live radar and overlay tiles kept in memory now expire after 5 minutes, and a 5-minute timer repaints the map so expired tiles are fetched again. The OpenStreetMap disk cache is not affected. Stale tiles stay visible until their replacement loads.
+- **Radar refresh:** The top Refresh button and the automatic refresh now clear the overlay tile caches and refresh the RainViewer radar metadata, so the radar updates without using Refresh Map & Trackers.
+- **Radar tile retries:** Tile fetches that fail with a transient error are retried up to 2 times with backoff (1.5 and 3 seconds). HTTP 4xx responses are not retried until the next refresh.
 
 ## [1.2.3](https://github.com/lord3nd3r/fairweather/releases/tag/v1.2.3) - 2026-12-21
 
@@ -155,6 +164,7 @@ First published release. It includes the initial Fairweather desktop app (v0.1.0
 - **Desktop icons:** Hicolor start menu icons (PNG and SVG).
 - **Cross-platform packaging:** Linux (.deb, .rpm, Arch, AppImage, source tarball), Windows (portable ZIP and installer), and macOS (DMG), with GitHub Actions CI and release builds.
 
+[1.2.4]: https://github.com/lord3nd3r/fairweather/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/lord3nd3r/fairweather/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/lord3nd3r/fairweather/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/lord3nd3r/fairweather/compare/v1.2.0...v1.2.1

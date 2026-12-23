@@ -43,8 +43,8 @@ cp %{_sourcedir}/fairweather-%{version}/README.md ./README.md
 %{_datadir}/metainfo/io.github.fairweather.Fairweather.metainfo.xml
 
 %changelog
-* Mon Dec 21 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.4-1
-- Add local Level II radar and Futurecast.
+* Wed Dec 23 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.4-1
+- Fix alternating table row colors in dark and light themes, and keep live radar tiles fresh.
 
 * Mon Dec 21 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.3-1
 - Fix the Android radar basemap and overlays, and improve weather reliability on Android and desktop.

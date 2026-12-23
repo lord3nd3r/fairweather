@@ -6,7 +6,7 @@ Fairweather (v1.2.4) is a native cross-platform desktop weather application buil
 
 **[Download the latest published Fairweather build from GitHub Releases](https://github.com/lord3nd3r/fairweather/releases/latest)**, with packages for Linux, Windows, and macOS, plus the Android APK.
 
-## Radar in 1.2.4
+## Radar preview
 
 - Use **Radar** for broad coverage. Choose **Local HD** near a US station to see the lowest available sweep from the closest NEXRAD site within 245 km. Switch between reflectivity, radial velocity, correlation coefficient and differential reflectivity. The timeline covers up to two hours of completed [NOAA Level II scans](https://registry.opendata.aws/noaa-nexrad/). Scans can lag and use several megabytes per frame. Check the observation age and use the mosaic if a site is unavailable.
 - **Futurecast** shows six hourly precipitation-rate forecasts from [Environment and Climate Change Canada](https://geo.weather.gc.ca/geomet), starting at the next whole UTC hour. The 15 km model grid gives a regional outlook. Use observed radar for current storm detail.

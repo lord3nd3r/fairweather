@@ -22,7 +22,11 @@
     <category>Utility</category>
   </categories>
   <releases>
-    <release version="1.2.4" date="2026-12-21"><description><p>Local Level II radar, playback controls and six-hour Futurecast.</p></description></release>
+    <release version="1.2.4" date="2026-12-23">
+      <description>
+        <p>Fixes alternating table rows in the dark and light themes, which could show light text on white rows in the 7-day forecast, All Locations, and Mars tables in dark mode. Also keeps live radar fresh by expiring cached radar tiles after 5 minutes, clearing them on refresh, and retrying tiles that fail to load.</p>
+      </description>
+    </release>
     <release version="1.2.3" date="2026-12-21">
       <description>
         <p>Fixes the Android radar map by replacing the basemap that started requiring an API key with Esri gray basemaps and restoring the radar, alerts, infrared cloud, and precipitation overlays. Also improves reliability on Android and desktop, including radar recovery after outages, city-local forecast hours, safer update checks, and a Windows uninstaller that removes only installed files.</p>
