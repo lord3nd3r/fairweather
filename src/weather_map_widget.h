@@ -5,12 +5,16 @@
 #include "tracker_client.h"
 
 #include <QCache>
+#include <QElapsedTimer>
+#include <QHash>
 #include <QNetworkAccessManager>
 #include <QPixmap>
 #include <QSet>
 #include <QTimer>
 #include <QWidget>
 #include <functional>
+
+class QNetworkReply;
 
 namespace fw {
 
@@ -62,6 +66,7 @@ private:
     QPointF screenToLonLat(const QPointF& pos) const;
 
     QPixmap fetchOrGetTile(const QString& cacheKey, const QUrl& url, bool diskCache);
+    void scheduleTileRetry(const QString& cacheKey, QNetworkReply* reply);
     void drawTileLayer(QPainter& p, const QString& layerId, int tileZoom, double opacity, bool diskCache,
                        const std::function<QUrl(int z, int x, int y)>& urlBuilder);
     void drawTrackerLayer(QPainter& p, TrackerLayer layer);
@@ -71,8 +76,18 @@ private:
     void advanceRadarFrame();
 
     QNetworkAccessManager* m_nam = nullptr;
-    QCache<QString, QPixmap> m_tileCache;
+    // Memory-cached tile plus the time it was fetched, so live overlay tiles can expire.
+    struct CachedTile {
+        QPixmap pixmap;
+        qint64 fetchedMs = 0;
+        bool diskBacked = false;
+    };
+    QCache<QString, CachedTile> m_tileCache;
+    QElapsedTimer m_tileClock;
     QSet<QString> m_inFlight;
+    QHash<QString, int> m_tileRetries;   // transient failures per tile key
+    QSet<QString> m_tileRetryPending;    // retry backoff scheduled, do not refetch yet
+    QSet<QString> m_tilePermanentMiss;   // HTTP 4xx (e.g. 404); never retried until a refresh
     QString m_diskCacheDir;
 
     double m_centerLat = 39.5;
@@ -111,6 +126,7 @@ private:
     QStringList m_iemFrames;
     int m_radarFrameIdx = 0; // last index = latest live frame
     QTimer* m_loopTimer = nullptr;
+    QTimer* m_overlayExpiryTimer = nullptr;
 
     QVector<MapOverlayFeature> m_hurricaneFeatures;
     QVector<MapOverlayFeature> m_severeFeatures;
