@@ -1,5 +1,5 @@
 Name:           fairweather
-Version:        1.2.5
+Version:        1.2.6
 Release:        1%{?dist}
 Summary:        Native desktop weather client with interactive radar map and storm trackers
 License:        MIT
@@ -43,6 +43,9 @@ cp %{_sourcedir}/fairweather-%{version}/README.md ./README.md
 %{_datadir}/metainfo/io.github.fairweather.Fairweather.metainfo.xml
 
 %changelog
+* Wed Dec 23 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.6-1
+- Fix text contrast in desktop menus and expanded dropdowns.
+
 * Wed Dec 23 2026 Kristopher Craig <lord3nd3r@gmail.com> - 1.2.5-1
 - Add automatic Local HD station selection, adaptive smoothing and Futurecast.
 

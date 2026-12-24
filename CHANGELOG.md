@@ -4,7 +4,13 @@ All notable changes to Fairweather are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
-## 1.2.5 - 2026-12-23
+## [1.2.6](https://github.com/lord3nd3r/fairweather/releases/tag/v1.2.6) - 2026-12-23
+
+### Fixed
+
+- Expanded dropdowns, context menus and the system tray menu now use matching background and text colors in Midnight Slate and Clear Sky. Menu items are readable before and after highlighting.
+
+## [1.2.5](https://github.com/lord3nd3r/fairweather/releases/tag/v1.2.5) - 2026-12-23
 
 - Switch Auto to Local HD on zoom, follow the map center, and fall back to regional coverage when nearby scans are stale or missing.
 - Add edge-aware radar smoothing, station transitions, OpenGL map drawing on supported desktops and composited mobile radar layers.
@@ -166,6 +172,7 @@ First published release. It includes the initial Fairweather desktop app (v0.1.0
 - **Desktop icons:** Hicolor start menu icons (PNG and SVG).
 - **Cross-platform packaging:** Linux (.deb, .rpm, Arch, AppImage, source tarball), Windows (portable ZIP and installer), and macOS (DMG), with GitHub Actions CI and release builds.
 
+[1.2.6]: https://github.com/lord3nd3r/fairweather/compare/v1.2.5...v1.2.6
 [1.2.5]: https://github.com/lord3nd3r/fairweather/compare/v1.2.4...v1.2.5
 [1.2.4]: https://github.com/lord3nd3r/fairweather/compare/v1.2.3...v1.2.4
 [1.2.3]: https://github.com/lord3nd3r/fairweather/compare/v1.2.2...v1.2.3

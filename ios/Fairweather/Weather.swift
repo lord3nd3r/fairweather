@@ -61,7 +61,7 @@ enum API {
         var components = URLComponents(string: address)!
         components.queryItems = params.map { URLQueryItem(name: $0.key, value: $0.value) }
         var request = URLRequest(url: components.url!, timeoutInterval: 20)
-        request.setValue("Fairweather-iOS/1.2.5 (https://github.com/lord3nd3r/fairweather)", forHTTPHeaderField: "User-Agent")
+        request.setValue("Fairweather-iOS/1.2.6 (https://github.com/lord3nd3r/fairweather)", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(T.self, from: data)
