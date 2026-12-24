@@ -1,4 +1,10 @@
+#include "theme_manager.h"
 #include "weather_map_widget.h"
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QComboBox>
+#include <QMenu>
+#include <QScopeGuard>
 #include "level2.h"
 #include "map_types.h"
 #include "settings_manager.h"
@@ -21,6 +27,58 @@ class FairweatherTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void testPopupContrast() {
+        const QString original = qApp->styleSheet();
+        const auto restore = qScopeGuard([original] { qApp->setStyleSheet(original); });
+        QMenu menu;
+        auto *normal = menu.addAction("Refresh All Locations");
+        auto *selected = menu.addAction("Show Fairweather");
+        QComboBox combo;
+        combo.addItems({"Lynn Haven", "Tallahassee"});
+
+        // Check rendered rows, including popups created before a theme switch.
+        auto hasColors = [](const QImage& image, QRect row, QColor background, QColor text) {
+            const auto pixels = image.copy(row.adjusted(2, 2, -2, -2));
+            int fill = 0, ink = 0;
+            for (int y = 0; y < pixels.height(); ++y) {
+                for (int x = 0; x < pixels.width(); ++x) {
+                    const auto c = pixels.pixelColor(x, y);
+                    auto distance = [c](QColor target) {
+                        return qAbs(c.red() - target.red()) + qAbs(c.green() - target.green()) +
+                               qAbs(c.blue() - target.blue());
+                    };
+                    // Allow style gradients and anti-aliased text.
+                    if (distance(background) < 35) ++fill;
+                    if (distance(text) < 100) ++ink;
+                }
+            }
+            return fill > pixels.width()*pixels.height()/2 && ink > 5;
+        };
+        for (auto theme : {fw::ThemeId::MidnightSlate, fw::ThemeId::ClearSkyLight}) {
+            qApp->setStyleSheet(fw::themeStylesheet(theme));
+            const bool dark = theme == fw::ThemeId::MidnightSlate;
+            const QColor bg(dark ? "#1c2330" : "#ffffff");
+            const QColor fg(dark ? "#e6edf5" : "#1b2838");
+            const QColor highlight(dark ? "#2c4a73" : "#cde3fb");
+            const QColor highlightedText(dark ? "#ffffff" : "#1b2838");
+            menu.ensurePolished();
+            menu.resize(menu.sizeHint());
+            menu.setActiveAction(selected);
+            const auto popup = menu.grab().toImage().scaled(menu.size());
+            QVERIFY(hasColors(popup, menu.actionGeometry(normal), bg, fg));
+            QVERIFY(hasColors(popup, menu.actionGeometry(selected), highlight, highlightedText));
+            combo.resize(240, 36);
+            combo.show();
+            combo.showPopup();
+            auto *view = combo.view();
+            auto *viewport = view->viewport();
+            const auto list = viewport->grab().toImage().scaled(viewport->size());
+            QVERIFY(hasColors(list, view->visualRect(combo.model()->index(1,0)), bg, fg));
+            QVERIFY(hasColors(list, view->visualRect(combo.model()->index(0,0)), highlight, highlightedText));
+            combo.hidePopup();
+        }
+    }
+
     void testAutoRadar() {
         fw::WeatherMapWidget map;
         auto move=[&](double lon,int zoom) {
